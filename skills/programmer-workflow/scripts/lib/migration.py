@@ -268,10 +268,7 @@ def inventory(root: Path) -> dict[str, Any]:
 def legacy_candidates(host: str) -> list[Path]:
     host_id = hosts.resolve_host(host)
     home = Path(os.environ.get("PROGRAMMER_WORKFLOW_LEGACY_HOME") or Path.home()).expanduser()
-    result = [home / ".workflow-companion"]
-    if host_id != "dsh":
-        result.append(home / ".dsh" / "programmer-workflow")
-    return result
+    return [home / ".workflow-companion"]
 
 
 def legacy_status(host: str) -> dict[str, Any]:
@@ -966,6 +963,18 @@ def legacy_import(host: str, source: str | Path | None = None, apply_now: bool =
     source_path = Path(source) if source else (Path(status["source"]) if status["source"] else None)
     if source_path is None:
         raise MigrationError("no legacy/shared memory source found")
+    if host_id != "dsh":
+        legacy_home = Path(os.environ.get("PROGRAMMER_WORKFLOW_LEGACY_HOME") or Path.home()).expanduser()
+        # DSH memory belongs to DSH only. Guard the default/override home and a
+        # custom DSH_HOME (the same root host_home('dsh') resolves for storage).
+        dsh_roots = [(legacy_home / ".dsh").resolve(), hosts.host_home("dsh").resolve()]
+        resolved_source = source_path.expanduser().resolve()
+        for dsh_root in dsh_roots:
+            try:
+                resolved_source.relative_to(dsh_root)
+            except ValueError:
+                continue
+            raise MigrationError("cross-host DSH memory import is disabled")
     source_memory = source_path / "memory.json"
     if not source_memory.exists():
         source_memory = source_path / "memory" / "memory.json"

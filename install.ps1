@@ -37,6 +37,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $SkillName = "programmer-workflow"
+$ExpertSkillNames = @("programmer-code-editor", "programmer-docs-editor")
 $Source = Join-Path $PSScriptRoot "skills\$SkillName"
 $StartMarker = "<!-- programmer-workflow:start -->"
 $EndMarker = "<!-- programmer-workflow:end -->"
@@ -51,16 +52,16 @@ function Resolve-FullPath([string]$Path) {
   return [System.IO.Path]::GetFullPath($Path)
 }
 
-function Get-TargetPath([string]$Target) {
+function Get-TargetPath([string]$Target, [string]$Skill = $SkillName) {
   switch ($Target) {
-    "agents"  { return Join-Path $HomeDir ".agents\skills\$SkillName" }
-    "claude"  { return Join-Path $HomeDir ".claude\skills\$SkillName" }
-    "kimi"    { return Join-Path $HomeDir ".kimi-code\skills\$SkillName" }
-    "codex"   { return Join-Path $HomeDir ".codex\skills\$SkillName" }
-    "cursor"  { return Join-Path $HomeDir ".cursor\skills\$SkillName" }
-    "dsh"     { return Join-Path $HomeDir ".dsh\skills\$SkillName" }
-    "project" { return Join-Path $ProjectRoot ".agents\skills\$SkillName" }
-    "codebuddy" { return Join-Path $ProjectRoot ".codebuddy\skills\$SkillName" }
+    "agents"  { return Join-Path $HomeDir ".agents\skills\$Skill" }
+    "claude"  { return Join-Path $HomeDir ".claude\skills\$Skill" }
+    "kimi"    { return Join-Path $HomeDir ".kimi-code\skills\$Skill" }
+    "codex"   { return Join-Path $HomeDir ".codex\skills\$Skill" }
+    "cursor"  { return Join-Path $HomeDir ".cursor\skills\$Skill" }
+    "dsh"     { return Join-Path $HomeDir ".dsh\skills\$Skill" }
+    "project" { return Join-Path $ProjectRoot ".agents\skills\$Skill" }
+    "codebuddy" { return Join-Path $ProjectRoot ".codebuddy\skills\$Skill" }
     default   { throw "Unknown target: $Target" }
   }
 }
@@ -98,13 +99,14 @@ function New-Backup([string]$Path) {
   Write-Step "backup: $backup"
 }
 
-function Install-Skill([string]$Target) {
-  $destination = Resolve-FullPath (Get-TargetPath $Target)
+function Install-Skill([string]$Target, [string]$Skill = $SkillName) {
+  $destination = Resolve-FullPath (Get-TargetPath $Target $Skill)
+  $skillSource = Join-Path $PSScriptRoot "skills\$Skill"
   if ($Uninstall) {
     if (-not (Test-Path $destination)) { Write-Step "not installed: $destination"; return }
     $skillFile = Join-Path $destination "SKILL.md"
-    if (-not (Test-Path $skillFile) -or -not ((Get-Content -LiteralPath $skillFile -Raw) -match "name:\s*$SkillName")) {
-      Write-Warn "refusing to remove a directory that is not $SkillName`: $destination"
+    if (-not (Test-Path $skillFile) -or -not ((Get-Content -LiteralPath $skillFile -Raw) -match "name:\s*$Skill")) {
+      Write-Warn "refusing to remove a directory that is not $Skill`: $destination"
       return
     }
     if ($DryRun) { Write-Step "would remove: $destination"; return }
@@ -124,7 +126,7 @@ function Install-Skill([string]$Target) {
     New-Backup $destination
   }
   New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-  Copy-Item -LiteralPath $Source -Destination $destination -Recurse -Force
+  Copy-Item -LiteralPath $skillSource -Destination $destination -Recurse -Force
   Write-Done "installed: $destination"
 }
 
@@ -199,6 +201,13 @@ if (-not (Test-Path (Join-Path $Source "SKILL.md"))) {
   Write-Error "Skill source not found: $Source"
   exit 1
 }
+foreach ($expert in $ExpertSkillNames) {
+  $expertSource = Join-Path $PSScriptRoot "skills\$expert"
+  if (-not (Test-Path (Join-Path $expertSource "SKILL.md"))) {
+    Write-Error "Skill source not found: $expertSource"
+    exit 1
+  }
+}
 
 $resolvedHome = Resolve-FullPath $HomeDir
 $resolvedProject = Resolve-FullPath $ProjectRoot
@@ -240,6 +249,9 @@ if (-not $Uninstall) {
 foreach ($target in $targets) {
   Write-Section "Target: $target"
   Install-Skill $target
+  if ($target -eq "dsh" -or $target -eq "kimi" -or $target -eq "project") {
+    foreach ($expert in $ExpertSkillNames) { Install-Skill $target $expert }
+  }
   $bootstrapPath = Get-BootstrapPath $target
   if ($Uninstall) {
     if ($bootstrapPath) { Remove-ManagedBlock $bootstrapPath }

@@ -102,9 +102,11 @@ claim a complete rebuild.
 
 Workspace memory (`<workspace>/.programmer-workflow`) is project data and never
 moves with a plugin/application migration. Legacy shared data from
-`~/.workflow-companion` or the old DSH shared root is **not** read as a fallback;
-the settings page/CLI can import it once after a conflict check, preserving
-`active`/`proposed`/`rejected` and never overwriting.
+`~/.workflow-companion` is **not** read as a fallback; the settings page/CLI can
+import it once after a conflict check, preserving `active`/`proposed`/`rejected`
+and never overwriting. DSH memory (`<DSH_HOME>/programmer-workflow`) is **not** a
+legacy candidate for another host, and an explicit cross-host import of that path
+is rejected; the old DSH files stay in DSH and require export plus human review.
 
 External overrides (`PROGRAMMER_WORKFLOW_GLOBAL`, `PROGRAMMER_WORKFLOW_HOME`) apply to
 **every** host, exactly like the Host plugin, and are reported as “外部路径，未由默认迁移

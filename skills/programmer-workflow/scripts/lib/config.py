@@ -19,7 +19,7 @@ from typing import Any, Dict, Iterable
 from . import common, hosts
 
 SCHEMA_VERSION = common.SCHEMA_VERSION
-PLUGIN_VERSION = "0.1.1"
+PLUGIN_VERSION = "0.2.0"
 
 # common.DEFAULT_CONFIG is the shared base; the settings page adds the fields
 # the DSH Host plugin already writes so both surfaces keep the same document.
@@ -37,13 +37,19 @@ PATH_FIELDS = ("workspaceDataDir", "debugLogDir", "docsDir", "prototypeFile")
 BOOL_FIELDS = (
     "userMemoryEnabled", "workspaceMemoryEnabled", "devOnlyAutoInstrument",
     "docsEnabled", "prototypeEnabled", "promptMigration", "migrationActionEnabled",
-    "screenshotEnabled", "balanceDisplay",
+    "screenshotEnabled", "balanceDisplay", "projectContextEnabled",
+    "projectContextAutoUpdate", "promptCoachEnabled",
 )
 INT_LIMITS = {
     "satisfactionThreshold": (1, 10),
     "bugfixThreshold": (1, 10),
     "retentionDays": (1, 365),
     "balanceRefreshSeconds": (15, 600),
+    "agentOrchestrationMaxWorkers": (1, 8),
+    "agentOrchestrationMaxReworkRounds": (0, 3),
+    "memoryBootCharBudget": (500, 50000),
+    "projectContextBootCharBudget": (200, 20000),
+    "promptCoachCharThreshold": (100, 50000),
 }
 WORKFLOW_MODES = tuple(common.WORKFLOW_MODES)
 PLAN_FORMATS = ("md", "html")
@@ -182,6 +188,10 @@ def normalize_config(source: Any) -> Dict[str, Any]:
     mode = str(raw.get("workflowMode") or "").strip().lower().replace("_", "-")
     config["workflowMode"] = mode if mode in WORKFLOW_MODES else str(DEFAULTS["workflowMode"])
     config["planFormat"] = "html" if str(raw.get("planFormat", "")).strip().lower() == "html" else "md"
+    mode = str(raw.get("agentOrchestrationMode") or "").strip().lower()
+    config["agentOrchestrationMode"] = mode if mode in common.ORCHESTRATION_MODES else "adaptive"
+    config["agentOrchestrationRoles"] = common.normalize_orchestration_roles(raw.get("agentOrchestrationRoles"))
+    config["promptCoachMode"] = "advise"
     language = str(raw.get("language") or "").strip() or str(DEFAULTS["language"])
     config["language"] = _CONTROL.sub("", language)[:LANGUAGE_MAX] or str(DEFAULTS["language"])
     for key in TARGET_FIELDS + OPTIONAL_ROOT_FIELDS:
@@ -199,8 +209,13 @@ def read(host: str | None = None) -> Dict[str, Any]:
 # Strict validation
 # --------------------------------------------------------------------------
 
-def validate_config(config: Any) -> Dict[str, str]:
-    """Return ``{field: message}``; an empty dict means the document is valid."""
+def validate_config(config: Any, host: str | None = None) -> Dict[str, str]:
+    """Return ``{field: message}``; an empty dict means the document is valid.
+
+    ``host`` enables the host-specific Lead pairing rule: the Lead route is a
+    user preference, so it is validated here (at save time) and only warned
+    about later, instead of failing every ``orchestration init``.
+    """
     if not isinstance(config, dict):
         return {"config": "配置必须是 JSON 对象"}
     errors: Dict[str, str] = {}
@@ -221,6 +236,30 @@ def validate_config(config: Any) -> Dict[str, str]:
         errors["workflowMode"] = "必须是 plan 或 full-authority"
     if config.get("planFormat") not in PLAN_FORMATS:
         errors["planFormat"] = "必须是 md 或 html"
+    if config.get("agentOrchestrationMode") not in common.ORCHESTRATION_MODES:
+        errors["agentOrchestrationMode"] = "必须是 off、adaptive 或 always"
+    if config.get("promptCoachMode") != "advise":
+        errors["promptCoachMode"] = "当前仅支持 advise"
+    roles = config.get("agentOrchestrationRoles")
+    if not isinstance(roles, dict):
+        errors["agentOrchestrationRoles"] = "必须是角色配置对象"
+    else:
+        unknown = set(roles) - set(common.ORCHESTRATION_ROLE_NAMES)
+        if unknown:
+            errors["agentOrchestrationRoles"] = "未知角色：" + ", ".join(sorted(unknown))
+        for name in common.ORCHESTRATION_ROLE_NAMES:
+            route = roles.get(name)
+            if not isinstance(route, dict):
+                errors[f"agentOrchestrationRoles.{name}"] = "必须是对象"
+                continue
+            if set(route) - {"provider", "model", "effort", "skill"}:
+                errors[f"agentOrchestrationRoles.{name}"] = "包含未知字段"
+            for field in ("provider", "model", "effort", "skill"):
+                value = route.get(field, "")
+                if not isinstance(value, str) or len(value) > 200 or _CONTROL.search(value):
+                    errors[f"agentOrchestrationRoles.{name}.{field}"] = "必须是不超过 200 字符且不含控制字符的字符串"
+        if not unknown:
+            errors.update(common.lead_route_errors(host, roles))
     language = config.get("language")
     if not isinstance(language, str) or not language.strip():
         errors["language"] = "必须是非空字符串"
@@ -243,6 +282,7 @@ def _normalize_valid(config: Dict[str, Any]) -> Dict[str, Any]:
     for key in PATH_FIELDS:
         result[key] = normalize_relative(str(result[key]))
     result["language"] = str(result["language"]).strip()
+    result["agentOrchestrationRoles"] = common.normalize_orchestration_roles(result.get("agentOrchestrationRoles"))
     for key in TARGET_FIELDS + OPTIONAL_ROOT_FIELDS:
         result[key] = normalize_target(result.get(key))
     return result
@@ -276,6 +316,17 @@ def _merge_with(payload: Dict[str, Any], old: Dict[str, Any]) -> Dict[str, Any]:
     for key in DEFAULTS:
         if key in payload:
             merged[key] = payload[key]
+    if "agentOrchestrationRoles" in payload or "agentOrchestrationRoles" in old:
+        role_source = common.default_orchestration_roles()
+        for source in (old.get("agentOrchestrationRoles"), payload.get("agentOrchestrationRoles")):
+            if not isinstance(source, dict):
+                continue
+            for name, route in source.items():
+                if name in common.ORCHESTRATION_ROLE_NAMES and isinstance(route, dict):
+                    role_source[name].update(route)
+                elif name not in common.ORCHESTRATION_ROLE_NAMES:
+                    role_source[name] = route
+        merged["agentOrchestrationRoles"] = role_source
     return merged
 
 
@@ -293,7 +344,7 @@ def save(host: str, payload: Any) -> Dict[str, Any]:
     with common.locked(lock_path(host_id)):
         old = _raw_document(host_id)
         merged = _merge_with({key: value for key, value in payload.items() if key in DEFAULTS}, old)
-        errors = validate_config(merged)
+        errors = validate_config(merged, host_id)
         if errors:
             raise ConfigValidationError(errors)
         config = _normalize_valid(merged)

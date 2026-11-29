@@ -84,12 +84,13 @@
 
   <h2>旧共享数据与外部 override</h2>
   <div class="card">
-    <p>旧版 <code>~/.workflow-companion</code> 或旧的 DSH 共享插件目录，只提供<strong>一次性导入</strong>，不会成为其他宿主的后台兜底。目标已有 <code>memory.json</code> 时：</p>
+    <p>旧版 <code>~/.workflow-companion</code>（宿主隔离前的共享根）只提供<strong>一次性导入</strong>，不会成为其他宿主的后台兜底。目标已有 <code>memory.json</code> 时：</p>
     <ul>
       <li>内容相同：跳过；</li>
       <li>内容不同：生成冲突报告，保留双方，不覆盖；</li>
       <li>不会把 <code>proposed</code> 提升为 <code>active</code>。</li>
     </ul>
+    <p><strong>DSH 记忆不跨宿主共享：</strong><code>~/.dsh/programmer-workflow</code>（或自定义 <code>DSH_HOME</code> 下的同名目录）不会被 Kimi/CodeBuddy 等宿主发现或导入，也不能用 <code>--source</code> 指向该路径绕过；旧数据原样保留，不会删除。确需迁移时，在 DSH 内导出并人工审核后，在目标宿主建立独立记忆，不要把 DSH 数据根当作共享来源。</p>
     <p><code>PROGRAMMER_WORKFLOW_GLOBAL</code> / <code>PROGRAMMER_WORKFLOW_HOME</code> 指向宿主默认根之外时，状态会标记“外部路径，未由默认迁移覆盖”。请手动备份/导出，不要假装已覆盖。</p>
   </div>
 

@@ -3,6 +3,7 @@
 set -eu
 
 SKILL_NAME="programmer-workflow"
+EXPERT_SKILLS="programmer-code-editor programmer-docs-editor"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE="$SCRIPT_DIR/skills/$SKILL_NAME"
 START_MARKER="<!-- programmer-workflow:start -->"
@@ -58,15 +59,16 @@ validate_target() {
 }
 
 target_path() {
+  local skill="${2:-$SKILL_NAME}"
   case "$1" in
-    agents)  echo "$HOME_DIR/.agents/skills/$SKILL_NAME" ;;
-    claude)  echo "$HOME_DIR/.claude/skills/$SKILL_NAME" ;;
-    kimi)    echo "$HOME_DIR/.kimi-code/skills/$SKILL_NAME" ;;
-    codex)   echo "$HOME_DIR/.codex/skills/$SKILL_NAME" ;;
-    cursor)  echo "$HOME_DIR/.cursor/skills/$SKILL_NAME" ;;
-    dsh)     echo "$HOME_DIR/.dsh/skills/$SKILL_NAME" ;;
-    project) echo "$PROJECT_ROOT/.agents/skills/$SKILL_NAME" ;;
-    codebuddy) echo "$PROJECT_ROOT/.codebuddy/skills/$SKILL_NAME" ;;
+    agents)  echo "$HOME_DIR/.agents/skills/$skill" ;;
+    claude)  echo "$HOME_DIR/.claude/skills/$skill" ;;
+    kimi)    echo "$HOME_DIR/.kimi-code/skills/$skill" ;;
+    codex)   echo "$HOME_DIR/.codex/skills/$skill" ;;
+    cursor)  echo "$HOME_DIR/.cursor/skills/$skill" ;;
+    dsh)     echo "$HOME_DIR/.dsh/skills/$skill" ;;
+    project) echo "$PROJECT_ROOT/.agents/skills/$skill" ;;
+    codebuddy) echo "$PROJECT_ROOT/.codebuddy/skills/$skill" ;;
     *) die "unknown target: $1" ;;
   esac
 }
@@ -166,12 +168,13 @@ remove_managed_block() {
 }
 
 install_skill() {
-  local target="$1" dest
-  dest="$(target_path "$target")"
+  local target="$1" skill="${2:-$SKILL_NAME}" dest source
+  dest="$(target_path "$target" "$skill")"
+  source="$SCRIPT_DIR/skills/$skill"
   if [ "$UNINSTALL" = "1" ]; then
     [ -d "$dest" ] || { say "not installed: $dest"; return; }
-    if [ ! -f "$dest/SKILL.md" ] || ! grep -q "name:[[:space:]]*$SKILL_NAME" "$dest/SKILL.md"; then
-      warn "refusing to remove a directory that is not $SKILL_NAME: $dest"
+    if [ ! -f "$dest/SKILL.md" ] || ! grep -q "name:[[:space:]]*$skill" "$dest/SKILL.md"; then
+      warn "refusing to remove a directory that is not $skill: $dest"
       return
     fi
     if [ "$DRY_RUN" = "1" ]; then say "would remove: $dest"; return; fi
@@ -187,7 +190,7 @@ install_skill() {
     say "backup: $backup"
   fi
   mkdir -p "$(dirname "$dest")"
-  cp -R "$SOURCE" "$dest"
+  cp -R "$source" "$dest"
   ok "installed: $dest"
 }
 
@@ -225,6 +228,9 @@ done
 
 [ -n "$HOME_DIR" ] || die "HOME is not set; pass --home DIR"
 [ -f "$SOURCE/SKILL.md" ] || die "skill source not found: $SOURCE"
+for skill in $EXPERT_SKILLS; do
+  [ -f "$SCRIPT_DIR/skills/$skill/SKILL.md" ] || die "skill source not found: $SCRIPT_DIR/skills/$skill"
+done
 HOME_DIR="$(cd "$HOME_DIR" 2>/dev/null && pwd)" || die "home directory does not exist: $HOME_DIR"
 PROJECT_ROOT="$(cd "$PROJECT_ROOT" 2>/dev/null && pwd)" || die "project directory does not exist: $PROJECT_ROOT"
 
@@ -264,6 +270,9 @@ fi
 for target in $FINAL; do
   section "Target: $target"
   install_skill "$target"
+  if [ "$target" = "dsh" ] || [ "$target" = "kimi" ] || [ "$target" = "project" ]; then
+    for skill in $EXPERT_SKILLS; do install_skill "$target" "$skill"; done
+  fi
   bpath="$(bootstrap_path "$target")"
   if [ "$UNINSTALL" = "1" ]; then
     if [ -n "$bpath" ]; then remove_managed_block "$bpath"; fi

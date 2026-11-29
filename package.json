@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-programmer-workflow",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Programmer Workflow for DeepSeek Harness: per-host memory, workflow gates, environment preflight, screenshot/model vision, balance and migration.",
   "type": "module",
   "license": "MIT",
@@ -27,12 +27,15 @@
   },
   "files": [
     "dsh-plugin/**",
-    "skills/programmer-workflow/**",
+    "agents/**",
+    "skills/**",
     "!skills/programmer-workflow/**/__pycache__/**",
     "!skills/programmer-workflow/**/*.pyc",
     "commands/**",
     "scripts/**",
     "Open-Settings.vbs",
+    "Open-Settings.cmd",
+    "Open-Settings.sh",
     "SYSTEM.md",
     "kimi.plugin.json",
     "locales/**",
@@ -53,5 +56,12 @@
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "python tests/run_tests.py",
+    "prepublishOnly": "python tests/run_tests.py"
   }
 }

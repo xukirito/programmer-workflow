@@ -276,7 +276,7 @@ def build_legacy(host_id: str) -> Dict[str, Any]:
         "conflict": bool(status.get("conflict")),
         "sourceInventory": status.get("sourceInventory"),
         "targetInventory": status.get("targetInventory"),
-        "note": "旧共享记忆只能一次性导入；内容不同会生成冲突报告，不会覆盖现有记忆。",
+        "note": "旧共享记忆（宿主隔离前的 ~/.workflow-companion）只能一次性导入；DSH 记忆不跨宿主发现或导入，也不能用来源路径绕过。",
     }
 
 

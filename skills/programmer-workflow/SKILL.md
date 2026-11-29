@@ -13,6 +13,7 @@ A review-first workflow for coding agents. Keep state outside the chat, make eve
 - **The current instruction wins.** If memory conflicts with what the user just said, ask which to keep; do not argue from memory.
 - **Evidence before confidence.** Every architecture/feature/habit claim gets a file path, command, or user statement. Mark inference as inference.
 - **Reversible changes.** Debug logging and docs are temporary or reproducible; report what changed and how to undo it.
+- **Quality before token reduction.** Handle simple tasks directly. For complex tasks, use minimal sufficient context, deterministic checks before semantic review, and bounded escalation. Never trade away output quality for fewer tokens.
 - **No secrets in memory, logs, docs, or HTML.** Redact tokens, passwords, private keys, customer data, and full personal paths when sharing.
 - **Ask with options plus free-form.** Use the host's structured question tool when present; otherwise use a short numbered list. See `references/ask.md`.
 - **Plan mode is a review gate, not a global approval tax.** In Plan mode, write `plan.md` or `plan.html` and wait for `执行`. In Full authority, proceed without approval for routine work; still confirm destructive or irreversible operations.
@@ -99,6 +100,18 @@ The plugin never detects or changes DSH/Kimi/CodeBuddy host permissions. If the 
 
 Plan output: `plan.md` by default, or `plan.html` when `planFormat=html` / `--format html`. Both live at the workspace root unless `--out` says otherwise. Details and schema: `references/plan.md`.
 
+### 1.6 Adaptive expert orchestration (DSH/Kimi)
+
+`agentOrchestrationMode` defaults to `adaptive` (the settings switch is on): simple, low-coupling tasks stay single-Agent; genuinely separable complex work may use the Lead plus code/docs experts. `always` keeps that path for complex work without a per-task worth-it decision; `off` disables it.
+
+When the mode is `off` and the request is complex (multiple independent code/document workstreams, disjoint write sets, a high-risk cross-module change, ambiguous contracts needing an isolated review, or failure isolation), do not silently enable it and do not edit the config yourself. Tell the user orchestration is off and can be enabled, give the concrete pros and cons, and wait for their decision. Pros: isolated expert contexts, parallel work on disjoint files, same-file lock/hash evidence and one evidence-gated review, bounded rework. Cons: more model calls, latency and token cost, extra coordination and route setup, and overkill for a small or tightly coupled change. Do not raise this for simple/low-coupling work.
+
+In `adaptive`, when complex work will use orchestration, say so in one brief sentence (and that it can be switched off) before starting; in `always` do not ask again. Plan mode still requires its normal approval. The Lead remains the main Agent: clarify once, create bounded code/docs tickets, use fresh expert contexts, record checks, integrate once, then request one read-only semantic review. Same-file workers use ordered queues and logical mutexes; later writers re-read the latest file and preserve earlier changes. Never spawn a separate Router, recurse without a bound or bypass host permissions. Routes, commands and lock recovery: `references/orchestration.md`.
+
+### 1.7 Long-prompt coach (opt-in)
+
+When `promptCoachEnabled` is on and the local hook supplies suggestions, do not start the original task yet. Show at most three suggestions in the user's language, then ask them to revise or reply `按原文继续`. Do not auto-rewrite, save the raw prompt or treat length alone as poor quality. Details: `references/prompt-coach.md`.
+
 ## 2. Memory
 
 Two scopes:
@@ -108,9 +121,11 @@ Two scopes:
 | User (global) | `<host-home>/programmer-workflow/memory` for the current host | Writing/communication habits, tool preferences, cross-project rules |
 | Workspace | `<workspace>/.programmer-workflow/` (configurable in settings) | Project conventions, environment facts, decisions, “this repo is dev-only” |
 
-Hosts are isolated: DSH uses `<DSH_HOME>/programmer-workflow`, Kimi uses `<KIMI_HOME>/programmer-workflow`, CodeBuddy uses `<CODEBUDDY_HOME>/programmer-workflow`, and other hosts use their own registry entry. Never fall back to `~/.dsh` for a non-DSH host. Legacy shared data can be imported once with the settings page/CLI; after that the roots are independent. Run commands with `--host dsh|kimi|...` or set `PROGRAMMER_WORKFLOW_HOST`. `PROGRAMMER_WORKFLOW_GLOBAL` is a per-host root override and is reported as external; `PROGRAMMER_WORKFLOW_HOME` is the older exact memory-directory override.
+Hosts are isolated: DSH uses `<DSH_HOME>/programmer-workflow`, Kimi uses `<KIMI_HOME>/programmer-workflow`, CodeBuddy uses `<CODEBUDDY_HOME>/programmer-workflow`, and other hosts use their own registry entry. Never fall back to `~/.dsh` for a non-DSH host. Only legacy `.workflow-companion` data can be imported once with the settings page/CLI. DSH memory is never discovered or imported by another host; roots stay independent. Run commands with `--host dsh|kimi|...` or set `PROGRAMMER_WORKFLOW_HOST`. `PROGRAMMER_WORKFLOW_GLOBAL` is a per-host root override and is reported as external; `PROGRAMMER_WORKFLOW_HOME` is the older exact memory-directory override.
 
-Only `MEMORY.md` / `boot` active entries are rules. `proposed` waits for the user; `rejected` stays in JSON for audit. Details: `references/memory.md`.
+Only `MEMORY.md` / `boot` active entries are rules. `proposed` waits for the user; `rejected`/`archived` stay in JSON for audit. On DSH/Kimi, boot applies the configured combined character budget, with `core` entries first. `memory audit` only reports candidates; `memory compact` requires reviewed replacement text and `--yes`. Details: `references/memory.md`.
+
+Project context is separate from rule memory. Boot exposes only its short index; read relevant architecture/features/integration topics on demand and verify stale hashes. After a verified change, update only topics whose evidence files changed. See `references/context.md`.
 
 If a memory write fails with `PermissionError` (common in DSH `workspace-write`), do not silently downgrade a global request to workspace memory. Explain the two options: grant this write full access, or set `PROGRAMMER_WORKFLOW_HOME` to a writable directory (local, not global). Workspace memory still works. Inspect the per-host path and two-stage migration status in **设置 → 程序员工作流**.
 
@@ -263,6 +278,9 @@ Never move the workspace outputs outside the workspace. The CLI rejects absolute
 |---|---|
 | `references/ask.md` | Any question, approval, or option set |
 | `references/plan.md` | Plan mode, Full authority, plan.md/plan.html, execution approval |
+| `references/orchestration.md` | Adaptive expert delegation, model routes, same-file locks and review |
+| `references/context.md` | Project summary index, evidence hashes and incremental handoff |
+| `references/prompt-coach.md` | Opt-in long-prompt hints and user-owned rewrite |
 | `references/memory.md` | Boot, harvest, remember, scope conflict, environment facts |
 | `references/satisfaction.md` | 3-round stall, industry practices, vague requirements |
 | `references/debugging.md` | Bug stall, instrumentation, run/triage, hardware checklist |

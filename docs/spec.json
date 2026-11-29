@@ -3,13 +3,14 @@
     "project": {
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
-      "summary": "Programmer Workflow 是一个可安装到多种编码 Agent 的便携式 Skill/Plugin。它把容易在长对话中丢失的工作流沉淀成可执行协议：按宿主隔离的用户/工作区记忆、workflowMode（plan/full-authority）审核、卡壳后的行业做法升级、带日志的调试闭环，以及可交互的工程文档与设计原型。\n核心不是替代 Agent，而是给 Agent 一套可检查、可回滚、可评审的外部状态：记忆有 proposed/active 审批门，Plan 模式命令需要用户批准而 Full authority 普通运行不逐条批准，文档与原型都是单文件离线 HTML，评审意见可导出为 JSON 回到对话。\n整个包只依赖 Python 标准库与浏览器，不引入 MCP、数据库或云端服务；DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 各自使用独立数据根，DSH 另有原生 Host/Client 设置页与两阶段迁移。\nKimi Code 通过 /programmer-workflow:settings 启动本地 Python 设置页，使用受控的 127.0.0.1 服务读写该宿主独立的 config.json。",
-      "version": "0.1.1",
+      "summary": "Programmer Workflow 是一个可安装到多种编码 Agent 的便携式 Skill/Plugin。它把容易在长对话中丢失的工作流沉淀成可执行协议：按宿主隔离的用户/工作区记忆、workflowMode（plan/full-authority）审核、卡壳后的行业做法升级、带日志的调试闭环，以及可交互的工程文档与设计原型。\n核心不是替代 Agent，而是给 Agent 一套可检查、可回滚、可评审的外部状态：记忆有 proposed/active 审批门，Plan 模式命令需要用户批准而 Full authority 普通运行不逐条批准，文档与原型都是单文件离线 HTML，评审意见可导出为 JSON 回到对话。\n整个包只依赖 Python 标准库与浏览器，不引入 MCP、数据库或云端服务；DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 各自使用独立数据根，DSH 另有原生 Host/Client 设置页与两阶段迁移。\nKimi Code 通过 /programmer-workflow:settings 启动本地 Python 设置页，使用受控的 127.0.0.1 服务读写该宿主独立的 config.json。\n宿主隔离是硬约束：非 DSH 宿主不发现、不导入 DSH 记忆，手工 --source 指向 DSH 路径也会被拒绝；旧 shared 根 ~/.workflow-companion 仅支持一次性显式导入。Lead 始终使用宿主当前主模型，lead 路由只是偏好与比较，不自动派发或切换主模型。",
+      "version": "0.2.0",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
       "scope": [
         ".claude-plugin",
+        "agents",
         "commands",
         "docs",
         "docs/Install.html",
@@ -23,6 +24,8 @@
         "package.json",
         "scripts",
         "skills/programmer-workflow",
+        "skills/programmer-code-editor",
+        "skills/programmer-docs-editor",
         "skills/programmer-workflow/scripts/platform",
         "tests"
       ],
@@ -162,7 +165,7 @@
         "name": "CLI 入口",
         "layer": "core",
         "path": "skills/programmer-workflow/scripts/companion.py",
-        "role": "统一命令行入口，把 boot/memory/scan/env/stall/run/triage/docs/prototype/doctor 路由到核心模块。",
+        "role": "统一命令行入口，把 boot/memory/context/orchestration/prompt-coach/scan/env/stall/run/triage/docs/prototype/doctor 路由到核心模块。",
         "responsibilities": [
           "env probe/check：把本机环境探测一次，缓存到工作区并写入记忆",
           "screenshot：跨平台截图、大模型识别与剪贴板",
@@ -210,7 +213,7 @@
         "name": "记忆与审批门",
         "layer": "core",
         "path": "skills/programmer-workflow/scripts/lib/memory.py",
-        "role": "维护用户级与工作区级记忆；只有 active 条目进入 MEMORY.md 与 boot 注入，proposed 必须由用户定夺。",
+        "role": "维护用户级与工作区级记忆；只有 active 条目进入 MEMORY.md 与预算内 boot 注入，proposed 必须由用户定夺，合并归档保留审计关系。",
         "responsibilities": [
           "读写 memory.json，原子替换并加跨进程锁。",
           "去重、ID 前缀解析、状态迁移、编辑与删除。",
@@ -238,7 +241,95 @@
           "promote 只写 proposed"
         ],
         "confidence": "high",
-        "notes": "拒绝条目保留在 JSON 中作为审计记录，但不进入 MEMORY.md。"
+        "notes": "拒绝与合并归档条目保留在 JSON 中作为审计记录，但不进入 MEMORY.md；compact 需要显式审核确认。"
+      },
+      {
+        "id": "orchestration",
+        "name": "自适应专家编排与同文件锁",
+        "layer": "core",
+        "path": "skills/programmer-workflow/scripts/lib/orchestration.py",
+        "role": "验证代码/文档工单、派生同文件串行依赖、管理工作区逻辑互斥锁和机械证据，宿主负责实际模型调用。",
+        "responsibilities": [
+          "相同写文件按工单顺序排队，后一工单只有在前一工单 completed 后才能取锁。",
+          "多文件按规范路径一次性加锁，失败回滚；base/final SHA-256 防止旧快照覆盖。",
+          "记录局部检查、结果与一次语义评审；失败传播阻塞，可 abandon/reopen，返工达到上限后停止。",
+          "评审验证同文件 base/final 哈希链和最后写者当前哈希，拒绝外部漂移与旧证据复评。",
+          "result 必须完整覆盖工单 write_files（缺失、越界或空报都被拒绝），确保每条写路径都有 base/final 哈希证据。",
+          "locks --clear 只清理指定 run 自己的 owner 锁和 locks.active 记录，不改 run/票状态；active 工单必须先 recover 或 abandon。",
+          "reopen 由独立的 rework_count 限流；review_round 只作审计计数，不复位、不当返工预算。",
+          "abandon 对空目标集合是 no-op，并拒绝 delivered/ready_for_review；票级 abandon 只清理 owner 匹配的锁。",
+          "默认 adaptive（设置开关默认开启）：简单任务单 Agent；off 时对复杂/可分离需求只提示可开启并说明成本/收益，不静默开启、不改 config；always 让复杂任务始终编排。",
+          "code/docs 默认模型写入工单，complex 工单按用户 escalation 配置升级，Lead 只做 routine/complex 有限分类。"
+        ],
+        "key_files": [
+          { "path": "skills/programmer-workflow/scripts/lib/orchestration.py", "purpose": "工单、队列、锁与评审状态" },
+          { "path": "skills/programmer-workflow/references/orchestration.md", "purpose": "Lead 与宿主调度协议" }
+        ],
+        "depends_on": ["cli"],
+        "used_by": ["skill-protocol", "dsh-plugin"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/orchestration.py", "tests/test_orchestration.py"],
+        "confidence": "high"
+      },
+      {
+        "id": "expert-skills",
+        "name": "程序与文档执行专家",
+        "layer": "interface",
+        "path": "skills",
+        "role": "本期只提供程序修改和文档编辑两项专家 Skill，以及 Kimi 的两个 Worker 和只读 Reviewer 角色。",
+        "responsibilities": [
+          "专家只接收最小工单，取锁后重读最新文件，不自行扩大范围或向用户提问。",
+          "Kimi 模型由 secondary_model 池与逐次调用选择，不在 Agent frontmatter 写 model。",
+          "DSH 通过 fresh spawn 和原生 provider/model/reasoning_effort 路由。"
+        ],
+        "key_files": [
+          { "path": "skills/programmer-code-editor/SKILL.md", "purpose": "程序修改专家" },
+          { "path": "skills/programmer-docs-editor/SKILL.md", "purpose": "文档编辑专家" },
+          { "path": "agents/reviewer.md", "purpose": "只读语义评审" }
+        ],
+        "depends_on": ["orchestration"],
+        "used_by": ["skill-protocol"],
+        "evidence": ["skills/programmer-code-editor/SKILL.md", "skills/programmer-docs-editor/SKILL.md", "agents"],
+        "confidence": "high"
+      },
+      {
+        "id": "project-context",
+        "name": "增量工程上下文摘要",
+        "layer": "core",
+        "path": "skills/programmer-workflow/scripts/lib/context.py",
+        "role": "以短索引和证据哈希维护架构、功能、硬件、协议、SDK/API 专题，启动只加载索引，过期摘要必须回源验证。",
+        "responsibilities": [
+          "context upsert/check/affected 原子维护专题与证据哈希。",
+          "只更新变更文件命中的专题，无关摘要不重写。",
+          "拒绝疑似凭据、路径逃逸和损坏 manifest 的静默覆盖。"
+        ],
+        "key_files": [
+          { "path": "skills/programmer-workflow/scripts/lib/context.py", "purpose": "专题与新鲜度管理" },
+          { "path": "skills/programmer-workflow/references/context.md", "purpose": "跨会话接手协议" }
+        ],
+        "depends_on": ["memory"],
+        "used_by": ["skill-protocol"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/context.py", "tests/test_context_and_prompt.py"],
+        "confidence": "high"
+      },
+      {
+        "id": "prompt-coach",
+        "name": "本地长输入话术提示",
+        "layer": "interface",
+        "path": "skills/programmer-workflow/scripts/lib/prompt_coach.py",
+        "role": "可选的确定性提示要素检查，不额外调用模型、不保存原文，由用户自行修改或按原文继续。",
+        "responsibilities": [
+          "结构完整的长输入不打扰，代码/日志、斜杠命令和绕过输入跳过。",
+          "Kimi 使用 UserPromptSubmit；DSH 使用 agent/pre-step，异常 fail-open。"
+        ],
+        "key_files": [
+          { "path": "skills/programmer-workflow/scripts/lib/prompt_coach.py", "purpose": "共享本地检查" },
+          { "path": "scripts/kimi_prompt_hook.py", "purpose": "Kimi 提交 hook" },
+          { "path": "dsh-plugin/index.js", "purpose": "DSH 原生 pre-step 适配" }
+        ],
+        "depends_on": ["config"],
+        "used_by": ["skill-protocol", "dsh-plugin"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/prompt_coach.py", "tests/test_context_and_prompt.py"],
+        "confidence": "high"
       },
       {
         "id": "scan",
@@ -491,6 +582,7 @@
           "预检源/目标、拒绝 UNC 与嵌套 Junction、按真实 memory/memory.json 校验内容。",
           "记录 active/proposed/rejected 数量、ID 集合与文件 SHA-256，生成独立备份。",
           "保护 legacy/共享数据的冲突，不覆盖、不自动提升 proposed。",
+          "非 DSH 宿主拒绝从 <DSH_HOME>/programmer-workflow 导入记忆，手工 source 不能绕过；旧数据保留原处。",
           "回滚前备份目标当前最新插件数据；任一阶段失败返回非零并保留可恢复路径。",
           "运行数据阶段按宿主能力矩阵启用，未适配宿主明确拒绝。",
           "为第一阶段生成 run-stage1-plugin.cmd / run-stage1-rollback-plugin.cmd，使用真实 companion.py 并显式传 --host。",
@@ -583,7 +675,8 @@
           "提供 workflowMode 枚举、严格写入校验和旧 requireRunConsent 的安全读取兼容（不提升为 full-authority）。",
           "注册 /screenshot 与 /截图，直接运行 bundled companion.py，不经过模型回合",
           "第一阶段：清单、SHA-256、独立备份、冲突保护和目标脚本；第二阶段：仅在第一阶段 completed+verified 后准备。",
-          "首次加载把内置 Skill 复制到 <DSH_HOME>/skills，并复用同一份 CLI"
+          "首次加载把主 Skill 与程序/文档专家 Skill 复制到 <DSH_HOME>/skills，并复用同一份 CLI",
+          "通过原生 agent/pre-step 添加可选话术提示，异常 fail-open，不保存原始 prompt"
         ],
         "key_files": [
           {
@@ -1005,16 +1098,29 @@
         "name": "Kimi 快捷设置入口",
         "layer": "interface",
         "path": "Open-Settings.vbs",
-        "role": "Windows 用户双击 VBS 直接打开配置页；已有服务则复用，否则隐藏启动本地服务。",
+        "role": "Windows 用户双击 VBS/CMD、Linux 用户运行 shell 脚本打开配置页；已有服务则复用，否则启动本地服务。",
         "responsibilities": [
-          "双击打开配置页，不输入命令、不经过模型",
+          "双击或执行启动器打开配置页，不输入命令、不经过模型",
+          "VBS 尝试 py -3/python/python3 并等待服务就绪，失败时显示诊断提示",
           "复用 127.0.0.1:8765 /quick 服务或按需启动新服务",
           "保留 /programmer-workflow:settings 命令回退"
         ],
         "key_files": [
           {
             "path": "Open-Settings.vbs",
-            "purpose": "Windows 无命令行双击入口"
+            "purpose": "Windows 无命令行双击入口，带 Python 回退与就绪检查"
+          },
+          {
+            "path": "Open-Settings.cmd",
+            "purpose": "Windows 可见诊断的前台启动入口"
+          },
+          {
+            "path": "Open-Settings.sh",
+            "purpose": "Linux 前台启动入口"
+          },
+          {
+            "path": "scripts/kimi_open_settings.py",
+            "purpose": "CMD/sh 的服务复用与浏览器跳转"
           },
           {
             "path": "scripts/kimi_settings_hook.py",
@@ -1038,11 +1144,14 @@
         ],
         "evidence": [
           "Open-Settings.vbs",
+          "Open-Settings.cmd",
+          "Open-Settings.sh",
+          "scripts/kimi_open_settings.py",
           "settings.py /quick",
-          "Windows 双击启动验证"
+          "tests/test_launchers.py"
         ],
         "confidence": "high",
-        "notes": "Kimi 自定义插件详情不一定渲染 homepage；VBS 双击文件才是文档承诺的点击入口。"
+        "notes": "Kimi 自定义插件详情不一定渲染 homepage；VBS/CMD 与 Linux shell 启动器是文档承诺的直接入口。"
       },
       {
         "id": "dsh-package",
@@ -1676,7 +1785,7 @@
       {
         "id": "kimi-quick-config",
         "name": "Kimi 快捷配置",
-        "summary": "Windows 用户双击 Open-Settings.vbs；已有本地服务则复用，否则隐藏启动服务并打开设置页。",
+        "summary": "Windows 用户双击 Open-Settings.vbs；已有本地服务则复用，否则尝试可用 Python、等待服务就绪并打开设置页；CMD/sh 提供可见诊断回退。",
         "steps": [
           {
             "actor": "User",
@@ -1689,7 +1798,7 @@
             "actor": "Launcher",
             "action": "探测 /quick 或启动 companion settings",
             "target": "kimi-quick-config",
-            "detail": "复用已有服务；否则隐藏启动",
+            "detail": "复用已有服务；否则尝试 py -3/python/python3 并等待就绪",
             "evidence": "Open-Settings.vbs"
           },
           {
@@ -2344,6 +2453,30 @@
         "lines": 0
       },
       {
+        "path": "scripts/kimi_open_settings.py",
+        "module": "kimi-quick-config",
+        "purpose": "CMD/sh 服务复用与浏览器跳转",
+        "lines": 0
+      },
+      {
+        "path": "Open-Settings.vbs",
+        "module": "kimi-quick-config",
+        "purpose": "Windows 隐藏启动器",
+        "lines": 0
+      },
+      {
+        "path": "Open-Settings.cmd",
+        "module": "kimi-quick-config",
+        "purpose": "Windows 前台启动器",
+        "lines": 0
+      },
+      {
+        "path": "Open-Settings.sh",
+        "module": "kimi-quick-config",
+        "purpose": "Linux 前台启动器",
+        "lines": 0
+      },
+      {
         "path": "package.json",
         "module": "dsh-package",
         "purpose": "DSH 根包清单",
@@ -2400,7 +2533,7 @@
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
       "summary": "把用户的 8 条工作流需求落成可安装的 Skill/Plugin：记忆审批、卡壳升级、调试闭环、工程文档、设计原型与统一询问协议。",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
@@ -2449,6 +2582,74 @@
       }
     ],
     "features": [
+      {
+        "id": "f-adaptive-experts",
+        "name": "自适应程序与文档专家编排",
+        "domain": "workflow",
+        "status": "implemented",
+        "priority": "P0",
+        "summary": "主 Agent 对简单任务直接执行，复杂任务才拆分给程序修改与文档编辑专家，并按宿主能力选择 Worker/Reviewer 模型。默认 adaptive（设置开关默认开启）；off 时对复杂/可分离需求只提示可开启并说明优缺点，不静默开启；always 让复杂任务始终编排。Lead 始终用宿主当前主模型；lead 路由只是偏好，填错只警告、不阻断编排初始化。",
+        "user_value": "减少重复验证和全对话传递，同时保留专业执行与最终质量门。",
+        "entry_points": ["agentOrchestrationMode", "companion.py orchestration init"],
+        "user_flow": ["Lead 澄清并计划", "用户批准", "专家按工单执行", "Lead 集成检查", "Reviewer 一次语义评审"],
+        "inputs": ["目标", "验收条件", "最小工单", "模型路由"],
+        "outputs": ["运行状态", "变更结果", "review.json", "handoff.md"],
+        "dependencies": [],
+        "tests": ["tests/test_orchestration.py"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/orchestration.py", "skills/programmer-code-editor/SKILL.md", "skills/programmer-docs-editor/SKILL.md"],
+        "confidence": "high"
+      },
+      {
+        "id": "f-same-file-mutex",
+        "name": "同文件 Worker 串行互斥",
+        "domain": "workflow",
+        "status": "implemented",
+        "priority": "P0",
+        "summary": "多个 Worker 写同一文件时按队列和跨进程保护的逻辑锁串行，后者基于前者最新哈希继续；评审验证完整哈希链并以回归测试检查语义冲突。",
+        "user_value": "避免并行旧快照覆盖和原本功能被误改。",
+        "entry_points": ["orchestration acquire", "orchestration observe", "orchestration result"],
+        "user_flow": ["队首取锁", "重读最新文件", "修改并检查", "记录最终哈希", "下一 Worker 继续"],
+        "inputs": ["规范化写文件列表", "ticket 顺序", "检查结果"],
+        "outputs": ["锁事件", "base/final 哈希", "保留双方变更的最终 diff"],
+        "dependencies": ["f-adaptive-experts"],
+        "tests": ["tests/test_orchestration.py"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/orchestration.py"],
+        "confidence": "high"
+      },
+      {
+        "id": "f-project-context",
+        "name": "增量工程摘要与跨会话接手",
+        "domain": "memory",
+        "status": "implemented",
+        "priority": "P1",
+        "summary": "架构、功能、硬件、协议、SDK/API 专题带证据哈希；启动只读短索引，修改后只更新受影响专题。",
+        "user_value": "换会话无需重读全仓库，旧摘要过期时会被明确标记。",
+        "entry_points": ["companion.py context", "boot PROJECT CONTEXT"],
+        "user_flow": ["读取索引", "按需读取专题", "验证 stale", "修改并测试", "更新受影响摘要"],
+        "inputs": ["专题内容", "证据文件", "变更文件列表"],
+        "outputs": ["INDEX.md", "manifest.json", "专题 Markdown"],
+        "dependencies": [],
+        "tests": ["tests/test_context_and_prompt.py"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/context.py"],
+        "confidence": "high"
+      },
+      {
+        "id": "f-prompt-coach",
+        "name": "可选长输入话术提示",
+        "domain": "workflow",
+        "status": "implemented",
+        "priority": "P2",
+        "summary": "达到字符阈值才做本地要素检查，结构完整不打扰；缺项时让用户自行修改或按原文继续。",
+        "user_value": "改善需求表达而不自动改写、不上传或保存原文。",
+        "entry_points": ["promptCoachEnabled", "Kimi UserPromptSubmit", "DSH agent/pre-step"],
+        "user_flow": ["本地检查", "显示至多三条建议", "用户修改或绕过"],
+        "inputs": ["当前 prompt（仅内存）", "字符阈值"],
+        "outputs": ["短附加上下文"],
+        "dependencies": [],
+        "tests": ["tests/test_context_and_prompt.py"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/prompt_coach.py", "scripts/kimi_prompt_hook.py", "dsh-plugin/index.js"],
+        "confidence": "high"
+      },
       {
         "id": "f-habit",
         "name": "用户习惯采集与审批",
@@ -3210,7 +3411,7 @@
         "domain": "distribution",
         "status": "implemented",
         "priority": "P0",
-        "summary": "DSH/Kimi/CodeBuddy/Claude/Cursor/Codex/generic 各自解析独立数据根；DSH_HOME 只影响 DSH，PROGRAMMER_WORKFLOW_GLOBAL/HOME 对当前宿主统一生效（Host 与 CLI 同一目录）；未知宿主一律报错、不回退 DSH；第一阶段能力取决于该宿主是否安装了 Skill CLI（或 PROGRAMMER_WORKFLOW_CLI）。",
+        "summary": "DSH/Kimi/CodeBuddy/Claude/Cursor/Codex/generic 各自解析独立数据根；DSH_HOME 只影响 DSH，PROGRAMMER_WORKFLOW_GLOBAL/HOME 对当前宿主统一生效（Host 与 CLI 同一目录）；未知宿主一律报错、不回退 DSH；非 DSH 宿主不发现、不导入 DSH 记忆，手工 source 也被拒绝；第一阶段能力取决于该宿主是否安装了 Skill CLI（或 PROGRAMMER_WORKFLOW_CLI）。",
         "user_value": "不会因为装了多个 Agent 而把记忆写串。",
         "entry_points": [
           "--host",
@@ -3293,7 +3494,7 @@
         "domain": "distribution",
         "status": "partial",
         "priority": "P0",
-        "summary": "第一阶段只迁移当前宿主插件数据，带清单、SHA-256、独立备份、冲突保护、真实 memory/memory.json 校验与失败恢复；第二阶段必须等第一阶段 completed+verified 且适配器成对可用，生成迁移与回滚两个 launcher，目标根不重复拼接；回滚顺序强制先二后一。状态区分 prepared（仅脚本）与 completed（链接指向记录目标 + 验证时间，或真实落盘不在系统盘即 C: 只是映射），外部链接只提示不伪造验证；已完成时设置页显示“无需再次操作”，默认动作改为用户主动确认的“迁移到新地址”，二次迁移从当前链接读取最新数据并重新预检。嵌套 Junction 仅在目标根相同时接受，跨根拒绝，按清单重建尚未实现（部分支持）。",
+        "summary": "第一阶段只迁移当前宿主插件数据，带清单、SHA-256、独立备份、冲突保护、真实 memory/memory.json 校验与失败恢复；第二阶段必须等第一阶段 completed+verified 且适配器成对可用，生成迁移与回滚两个 launcher，目标根不重复拼接；回滚顺序强制先二后一。状态区分 prepared（仅脚本）与 completed（链接指向记录目标 + 验证时间，或真实落盘不在系统盘即 C: 只是映射），外部链接只提示不伪造验证；已完成时设置页显示“无需再次操作”，默认动作改为用户主动确认的“迁移到新地址”，二次迁移从当前链接读取最新数据并重新预检。嵌套 Junction 仅在目标根相同时接受，跨根拒绝，按清单重建尚未实现（部分支持）。非 DSH 宿主不发现或导入 DSH 记忆；旧 ~/.workflow-companion 仅一次性显式导入，冲突保留双方。",
         "user_value": "插件记忆和编辑器数据不再混为一谈，回滚不会静默丢新增记忆。",
         "entry_points": [
           "migrate-plugin prepare/apply/rollback",
@@ -3494,10 +3695,10 @@
         "domain": "distribution",
         "status": "implemented",
         "priority": "P0",
-        "summary": "Kimi 没有 DSH settings.section：Windows 用户双击 Open-Settings.vbs，复用或隐藏启动本地服务后直接打开设置页；/programmer-workflow:settings 仍作为回退。配置读写 <KIMI_HOME>/programmer-workflow/config.json。",
+        "summary": "Kimi 没有 DSH settings.section：Windows 用户双击 Open-Settings.vbs 或 CMD，Linux 用户运行 Open-Settings.sh，复用或启动本地服务后直接打开设置页；/programmer-workflow:settings 仍作为回退。配置读写 <KIMI_HOME>/programmer-workflow/config.json。",
         "user_value": "Kimi 用户不用输入命令、不用手改 JSON，也不会与 DSH 共享配置。",
         "entry_points": [
-          "插件根目录 → 双击 Open-Settings.vbs",
+          "插件根目录 → Open-Settings.vbs / Open-Settings.cmd / Open-Settings.sh",
           "/programmer-workflow:settings",
           "companion.py settings --host kimi --workspace . --open",
           "GET /api/config?host=kimi"
@@ -3527,12 +3728,16 @@
         "tests": [
           "tests/test_settings.py",
           "tests/test_hosts.py",
-          "tests/test_manifests.py"
+          "tests/test_manifests.py",
+          "tests/test_launchers.py"
         ],
         "evidence": [
           "settings.py",
           "templates/settings.*",
           "Open-Settings.vbs",
+          "Open-Settings.cmd",
+          "Open-Settings.sh",
+          "scripts/kimi_open_settings.py",
           "commands/settings.md"
         ],
         "confidence": "high",
@@ -3783,9 +3988,10 @@
         "domain": "distribution",
         "status": "implemented",
         "priority": "P0",
-        "summary": "根 package.json 提供 dsh.bundle/dsh.client/exports/files，支持 dsh plugin add github:owner/repo 或本地根目录；无需先装 Skill。",
+        "summary": "根 package.json 提供 dsh.bundle/dsh.client/exports/files；发布到 npm 后可在 DSH 图形界面“添加插件”只输入 dsh-plugin-programmer-workflow 安装，也支持 GitHub/本地根目录；无需先装 Skill。",
         "user_value": "和 dsh-plugin-whale-pet 一样一条命令安装。",
         "entry_points": [
+          "DSH 插件 → 添加插件 → dsh-plugin-programmer-workflow（需 npm publish）",
           "dsh plugin --profile web add github:xukirito/programmer-workflow",
           "dsh plugin --profile web add ."
         ],
@@ -3813,7 +4019,8 @@
           "package.json",
           "dsh-plugin/package.json"
         ],
-        "confidence": "high"
+        "confidence": "high",
+        "notes": "裸包名由 pnpm 从 registry 解析；未发布 npm 时返回 404，需先用 GitHub/本地路径或完成 npm publish。"
       },
       {
         "id": "f-kimi-quick-config",
@@ -3821,20 +4028,22 @@
         "domain": "distribution",
         "status": "implemented",
         "priority": "P1",
-        "summary": "Windows 用户双击插件根目录的 Open-Settings.vbs；启动器复用 /quick 服务或隐藏启动新服务，不需要命令或模型额度。",
-        "user_value": "不用理解 hook，也不依赖 Kimi 是否显示插件主页链接。",
+        "summary": "Windows 用户双击插件根目录的 Open-Settings.vbs 或 CMD，Linux 用户运行 Open-Settings.sh；启动器复用 /quick 服务或启动新服务，不需要命令或模型额度。",
+        "user_value": "不用理解 hook，也不依赖 Kimi 是否显示插件主页链接；失败时有可见诊断。",
         "entry_points": [
           "Open-Settings.vbs",
+          "Open-Settings.cmd",
+          "Open-Settings.sh",
           "http://127.0.0.1:8765/quick?host=kimi"
         ],
         "user_flow": [
-          "双击启动器",
-          "复用或启动本地服务",
-          "打开设置页",
+          "双击或执行启动器",
+          "选择可用 Python，复用或启动本地服务",
+          "等待服务就绪并打开设置页",
           "保存配置"
         ],
         "inputs": [
-          "VBS launcher",
+          "VBS/CMD/sh launcher",
           "本地设置服务"
         ],
         "outputs": [
@@ -3847,10 +4056,14 @@
         ],
         "tests": [
           "Windows wscript 启动验证",
+          "tests/test_launchers.py",
           "tests/test_manifests.py"
         ],
         "evidence": [
           "Open-Settings.vbs",
+          "Open-Settings.cmd",
+          "Open-Settings.sh",
+          "scripts/kimi_open_settings.py",
           "settings.py /quick"
         ],
         "confidence": "high",

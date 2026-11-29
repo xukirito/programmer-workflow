@@ -20,6 +20,7 @@ from .common import (
     md_escape,
     new_id,
     now_iso,
+    orchestration_route_warnings,
     read_json,
     truncate,
     user_home,
@@ -30,7 +31,7 @@ from .common import (
 )
 
 SCOPES = ("user", "workspace")
-STATUSES = ("proposed", "active", "rejected")
+STATUSES = ("proposed", "active", "rejected", "archived")
 KINDS = ("workflow", "habit", "preference", "convention", "environment", "decision", "fact", "reminder")
 SOURCES = ("user", "conversation", "files", "system", "promotion")
 
@@ -45,7 +46,7 @@ KIND_LABELS = {
     "reminder": "提醒",
 }
 KIND_ORDER = {k: i for i, k in enumerate(KINDS)}
-STATUS_LABELS = {"proposed": "待审核", "active": "生效中", "rejected": "已拒绝"}
+STATUS_LABELS = {"proposed": "待审核", "active": "生效中", "rejected": "已拒绝", "archived": "已合并"}
 
 
 class MemoryDataError(RuntimeError):
@@ -288,6 +289,72 @@ class MemoryStore:
                 removed.append(entry)
         return removed
 
+    def compact(
+        self,
+        target_prefix: str,
+        source_prefixes: Iterable[str],
+        *,
+        text: str,
+        detail: str = "",
+    ) -> dict[str, Any]:
+        merged_text = re.sub(r"\s+", " ", str(text)).strip()
+        if not merged_text:
+            raise ValueError("compact text must not be empty")
+        with self.transaction() as data:
+            target = self._resolve(target_prefix, data["entries"])
+            if target.get("status") != "active":
+                raise ValueError("compact target must be active")
+            sources = [self._resolve(prefix, data["entries"]) for prefix in source_prefixes]
+            if not sources or any(source["id"] == target["id"] for source in sources):
+                raise ValueError("compact needs source ids different from the target")
+            for source in sources:
+                if source.get("status") not in ("active", "proposed", "rejected"):
+                    raise ValueError(f"cannot compact entry {source['id']} from {source.get('status')}")
+                source["status"] = "archived"
+                source["archived_into"] = target["id"]
+                source["archived_at"] = now_iso()
+                source["updated_at"] = now_iso()
+            target["text"] = merged_text[:2000]
+            target["detail"] = str(detail or "").strip()[:4000]
+            target["supersedes"] = sorted(set(target.get("supersedes") or []).union(source["id"] for source in sources))
+            target["updated_at"] = now_iso()
+            return {"target": target, "archived": sources}
+
+    def audit(self, budget: int = 6000) -> dict[str, Any]:
+        from difflib import SequenceMatcher
+
+        active = self.entries(status="active")
+        duplicates = []
+        seen: dict[str, dict[str, Any]] = {}
+        for entry in active:
+            normalized = _norm_text(entry.get("text", ""))
+            if normalized in seen:
+                duplicates.append({"keep": seen[normalized]["id"], "candidate": entry["id"], "kind": "exact"})
+            else:
+                seen[normalized] = entry
+        near = []
+        for index, left in enumerate(active):
+            left_text = _norm_text(left.get("text", ""))
+            if len(left_text) < 12:
+                continue
+            for right in active[index + 1:]:
+                right_text = _norm_text(right.get("text", ""))
+                if len(right_text) < 12:
+                    continue
+                ratio = SequenceMatcher(None, left_text, right_text).ratio()
+                if ratio >= 0.88 and left["id"] != right["id"]:
+                    near.append({"left": left["id"], "right": right["id"], "similarity": round(ratio, 2)})
+        return {
+            "scope": self.scope,
+            "active": len(active),
+            "active_chars": self.active_char_count(),
+            "budget": budget,
+            "over_budget": self.active_char_count() > budget,
+            "duplicates": duplicates,
+            "near_duplicates": near[:30],
+            "note": "Candidates only. compact requires explicit user-approved target, sources and replacement text.",
+        }
+
     def promote(self, prefixes: Iterable[str], target: "MemoryStore") -> list[dict[str, Any]]:
         """Copy workspace entries into user memory as proposals (never auto-active)."""
         if self.scope != "workspace":
@@ -416,8 +483,13 @@ python <skill>/scripts/companion.py memory reject <id> --scope {self.scope}
 """
 
 
-def text_boot_block(store: MemoryStore, limit: int = 40, exclude_tags: tuple[str, ...] = ()) -> str:
-    entries = store.boot_entries(limit, exclude_tags=exclude_tags)
+def text_boot_block(
+    store: MemoryStore,
+    limit: int = 40,
+    exclude_tags: tuple[str, ...] = (),
+    entries: list[dict[str, Any]] | None = None,
+) -> str:
+    entries = store.boot_entries(limit, exclude_tags=exclude_tags) if entries is None else entries
     counts = store.counts()
     visible_active = len(store.boot_entries(100000, exclude_tags=exclude_tags)) if exclude_tags else counts.get("active", 0)
     label = "USER MEMORY (global)" if store.scope == "user" else f"WORKSPACE MEMORY ({store.workspace})"
@@ -454,6 +526,35 @@ def workspace_environment_flags(workspace: Path | None = None) -> dict[str, Any]
     return flags
 
 
+def budgeted_memory_entries(
+    user_entries: list[dict[str, Any]],
+    workspace_entries: list[dict[str, Any]],
+    budget: int,
+) -> dict[str, Any]:
+    tagged = [("user", entry) for entry in user_entries] + [("workspace", entry) for entry in workspace_entries]
+    tagged.sort(key=lambda item: ("core" not in set(item[1].get("tags") or []), 0 if item[0] == "user" else 1))
+    selected: dict[str, list[dict[str, Any]]] = {"user": [], "workspace": []}
+    used = 0
+    omitted = 0
+    for scope, entry in tagged:
+        size = len(entry.get("text", "")) + len(entry.get("detail", ""))
+        if selected[scope] and used + size > budget:
+            omitted += 1
+            continue
+        if not selected[scope] and used + size > budget:
+            omitted += 1
+            continue
+        selected[scope].append(entry)
+        used += size
+    return {
+        "user": selected["user"],
+        "workspace": selected["workspace"],
+        "used_chars": used,
+        "budget": budget,
+        "omitted": omitted,
+    }
+
+
 def boot_payload(workspace: Path | None = None) -> dict[str, Any]:
     ws = (workspace or workspace_root()).resolve()
     cfg = load_plugin_config(ws)
@@ -477,6 +578,23 @@ def boot_payload(workspace: Path | None = None) -> dict[str, Any]:
     except (OSError, ValueError, KeyError) as error:
         environment_info = {"probed": False, "error": str(error)}
         environment_line = f"ENVIRONMENT — 探测失败：{error}"
+    project_context: dict[str, Any] = {"enabled": False, "initialized": False, "text": "", "stale_count": 0}
+    if cfg.get("host") in ("dsh", "kimi") and cfg.get("projectContextEnabled", True):
+        from . import context as projectcontextlib
+
+        project_context = projectcontextlib.boot(ws, int(cfg.get("projectContextBootCharBudget", 2500)))
+        project_context["enabled"] = True
+    user_entries = user.boot_entries(100000) if user_enabled and user.json_path.exists() else []
+    local_entries = local.boot_entries(100000, exclude_tags=("environment-probe",)) if workspace_enabled and local.json_path.exists() else []
+    memory_budget = {
+        "user": user_entries,
+        "workspace": local_entries,
+        "used_chars": sum(len(e.get("text", "")) + len(e.get("detail", "")) for e in user_entries + local_entries),
+        "budget": None,
+        "omitted": 0,
+    }
+    if cfg.get("host") in ("dsh", "kimi"):
+        memory_budget = budgeted_memory_entries(user_entries, local_entries, int(cfg.get("memoryBootCharBudget", 6000)))
     payload: dict[str, Any] = {
         "tool": "programmer-workflow",
         "workspace": str(ws),
@@ -494,13 +612,23 @@ def boot_payload(workspace: Path | None = None) -> dict[str, Any]:
         "overrides": cfg.get("overrides", {}),
         "environment": environment_info,
         "environmentLine": environment_line,
+        "memoryBudget": memory_budget,
+        "project_context": {**project_context, "autoUpdate": bool(cfg.get("projectContextAutoUpdate", True))},
+        "orchestration": {
+            "mode": cfg.get("agentOrchestrationMode", "adaptive") if cfg.get("host") in ("dsh", "kimi") else "off",
+            "maxWorkers": int(cfg.get("agentOrchestrationMaxWorkers", 3)),
+            "maxReworkRounds": int(cfg.get("agentOrchestrationMaxReworkRounds", 1)),
+            "roles": cfg.get("agentOrchestrationRoles", {}),
+            "warnings": orchestration_route_warnings(cfg) if cfg.get("host") in ("dsh", "kimi") else [],
+            "leadUsesHostModel": True,
+        },
         "user": {
             "path": str(user.md_path),
             "enabled": user_enabled,
             "initialized": user.json_path.exists(),
             "writable": user.can_write(),
             "counts": user.counts() if user_enabled and user.json_path.exists() else {"active": 0, "proposed": 0, "total": 0},
-            "entries": user.boot_entries() if user_enabled and user.json_path.exists() else [],
+            "entries": memory_budget["user"],
         },
         "workspace_memory": {
             "path": str(local.md_path),
@@ -508,7 +636,7 @@ def boot_payload(workspace: Path | None = None) -> dict[str, Any]:
             "initialized": local.json_path.exists(),
             "writable": local.can_write(),
             "counts": local.counts() if workspace_enabled and local.json_path.exists() else {"active": 0, "proposed": 0, "total": 0},
-            "entries": local.boot_entries(exclude_tags=("environment-probe",)) if workspace_enabled and local.json_path.exists() else [],
+            "entries": memory_budget["workspace"],
         },
         "instructions": [
             "Obey active entries unless the user's current instruction conflicts; ask which to keep.",
@@ -525,7 +653,7 @@ def boot_text(workspace: Path | None = None) -> str:
     local = MemoryStore("workspace", workspace=Path(payload["workspace"]))
     user_line = "USER MEMORY (global) — not loaded at startup" if not payload["user"].get("enabled", True) else "USER MEMORY (global) — not initialized"
     if payload["user"].get("enabled", True) and payload["user"]["initialized"]:
-        user_line = text_boot_block(user)
+        user_line = text_boot_block(user, entries=payload["memoryBudget"]["user"])
     elif not payload["user"].get("enabled", True):
         user_line = "USER MEMORY (global) — disabled for startup loading (CLI still reads/writes it)"
     elif not payload["user"].get("writable", True):
@@ -534,7 +662,7 @@ def boot_text(workspace: Path | None = None) -> str:
         user_line += " (run: memory init --scope user)"
     local_line = f"WORKSPACE MEMORY ({payload['workspace']}) — not loaded at startup"
     if payload["workspace_memory"].get("enabled", True) and payload["workspace_memory"]["initialized"]:
-        local_line = text_boot_block(local, exclude_tags=("environment-probe",))
+        local_line = text_boot_block(local, exclude_tags=("environment-probe",), entries=payload["memoryBudget"]["workspace"])
     elif not payload["workspace_memory"].get("enabled", True):
         local_line = f"WORKSPACE MEMORY ({payload['workspace']}) — disabled for startup loading (CLI still reads/writes it)"
     elif not payload["workspace_memory"].get("writable", True):
@@ -548,6 +676,36 @@ def boot_text(workspace: Path | None = None) -> str:
         f"- plan file format: {workflow['planFormat']}",
         f"- dev-only auto-instrument: {'enabled' if workflow['devOnlyAutoInstrument'] else 'disabled'}",
     ]
+    orchestration = payload["orchestration"]
+    policy.append(
+        f"- orchestration: {orchestration['mode']}; maxWorkers={orchestration['maxWorkers']}; maxReworkRounds={orchestration['maxReworkRounds']}"
+    )
+    if payload.get("host") in ("dsh", "kimi"):
+        if orchestration["mode"] == "off":
+            policy.append(
+                "- orchestration is off: for complex or separable work, tell the user it can be enabled, "
+                "give the pros/cons, and wait for their decision; never enable it silently."
+            )
+        elif orchestration["mode"] == "adaptive":
+            policy.append(
+                "- orchestration is adaptive: simple work stays single-Agent; when complex work will use it, "
+                "say so in one line and proceed (Plan mode approval still applies)."
+            )
+    route_labels = []
+    for role, route in orchestration["roles"].items():
+        if not route.get("model"):
+            continue
+        target = f"{route.get('provider')}/{route.get('model')}" if route.get("provider") else route.get("model")
+        if route.get("effort"):
+            target += f"@{route['effort']}"
+        route_labels.append(f"{role}={target}")
+    if route_labels:
+        policy.append("- configured model defaults: " + "; ".join(route_labels))
+    for warning in orchestration.get("warnings") or []:
+        policy.append(f"- route warning: {warning}")
+    if orchestration.get("leadUsesHostModel"):
+        policy.append("- lead uses the host's current main model; the lead route is a user preference, not an auto-switch")
+    policy.append(f"- project context auto-update: {'enabled' if payload['project_context'].get('autoUpdate') else 'disabled'}")
     if workflow["devOnlyDirect"]:
         policy.append("- dev-only/no-hardware fact found: you may add minimal reversible logging directly.")
     elif workflow["devOnlyAutoInstrument"]:
@@ -564,8 +722,11 @@ def boot_text(workspace: Path | None = None) -> str:
         "",
         payload.get("environmentLine", "ENVIRONMENT — 尚未探测"),
         "",
+        *(["PROJECT CONTEXT — read only task-relevant topics; verify stale entries against source.", payload["project_context"]["text"], ""] if payload.get("project_context", {}).get("text") else []),
         *policy,
         "",
+        *([f"MEMORY BUDGET — {payload['memoryBudget']['used_chars']} chars; {payload['memoryBudget']['omitted']} active entries omitted. Run memory audit/compact with user review."] if payload["memoryBudget"].get("omitted") else []),
+        *([""] if payload["memoryBudget"].get("omitted") else []),
         "</programmer-workflow-memory>",
     ]
     pending = payload["user"]["counts"].get("proposed", 0) + payload["workspace_memory"]["counts"].get("proposed", 0)

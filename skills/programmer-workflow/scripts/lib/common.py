@@ -34,6 +34,93 @@ WORKFLOW_MODES = {
     },
 }
 DEFAULT_WORKFLOW_MODE = "plan"
+ORCHESTRATION_MODES = ("off", "adaptive", "always")
+ORCHESTRATION_ROLE_NAMES = ("lead", "code", "docs", "reviewer", "escalation")
+
+
+def default_orchestration_roles() -> dict[str, dict[str, str]]:
+    roles = {
+        name: {"provider": "", "model": "", "effort": "", "skill": ""}
+        for name in ORCHESTRATION_ROLE_NAMES
+    }
+    roles["code"]["skill"] = "programmer-code-editor"
+    roles["docs"]["skill"] = "programmer-docs-editor"
+    return roles
+
+
+def normalize_orchestration_roles(value: Any) -> dict[str, dict[str, str]]:
+    source = value if isinstance(value, dict) else {}
+    result = default_orchestration_roles()
+    for name in ORCHESTRATION_ROLE_NAMES:
+        candidate = source.get(name)
+        if not isinstance(candidate, dict):
+            continue
+        for field in ("provider", "model", "effort", "skill"):
+            text = str(candidate.get(field) or "").strip()
+            result[name][field] = text[:200]
+    return result
+
+
+def route_warnings(host: Any, role: str, route: Any) -> list[str]:
+    """Non-fatal model-route problems for boot/status reporting.
+
+    Strict roles (worker defaults, reviewer, escalation) still raise in the
+    orchestration module. The Lead route is only a host-selection preference,
+    so its problems must be visible without blocking run creation.
+    """
+    if not isinstance(route, dict):
+        return [f"role {role}: route must be an object"]
+    provider = str(route.get("provider") or "").strip()
+    model = str(route.get("model") or "").strip()
+    effort = str(route.get("effort") or "").strip()
+    host_id = str(host or "").strip().lower()
+    warnings = []
+    if host_id == "kimi":
+        # Kimi selects models by secondary_model alias only. A provider value is
+        # meaningless there, so report that instead of a pairing complaint.
+        if provider:
+            warnings.append(f"role {role}: provider is ignored on Kimi; put a secondary_model pool alias in model")
+    else:
+        if provider and not model:
+            warnings.append(f"role {role}: provider requires a model")
+        if host_id == "dsh" and model and not provider:
+            warnings.append(f"role {role}: DSH provider/model must be paired")
+    if effort and not model:
+        warnings.append(f"role {role}: effort without a model has no effect")
+    return warnings
+
+
+def orchestration_route_warnings(config: Any) -> list[str]:
+    source = config if isinstance(config, dict) else {}
+    roles = source.get("agentOrchestrationRoles")
+    roles = roles if isinstance(roles, dict) else {}
+    warnings: list[str] = []
+    for role in ORCHESTRATION_ROLE_NAMES:
+        route = roles.get(role)
+        warnings.extend(route_warnings(source.get("host"), role, route if isinstance(route, dict) else {}))
+    return warnings
+
+
+def lead_route_errors(host: Any, roles: Any) -> dict[str, str]:
+    """Strict save-time validation for the Lead preference only.
+
+    Lead still runs on the host's current main model; this catches a route that
+    cannot describe a model at all (provider-only, or an unpaired DSH route) so
+    the settings page can show a field error instead of failing every run init.
+    """
+    route = roles.get("lead") if isinstance(roles, dict) else None
+    if not isinstance(route, dict):
+        return {}
+    provider = str(route.get("provider") or "").strip()
+    model = str(route.get("model") or "").strip()
+    errors: dict[str, str] = {}
+    if provider and not model:
+        errors["agentOrchestrationRoles.lead.provider"] = "lead 填了 provider 时必须同时填 model"
+    if str(host or "").strip().lower() == "dsh" and model and not provider:
+        errors["agentOrchestrationRoles.lead.model"] = (
+            "DSH 下 lead 的 provider 与 model 必须成对填写；留空表示使用宿主当前主模型"
+        )
+    return errors
 
 
 def normalize_workflow_mode(value: Any) -> str:
@@ -127,6 +214,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "screenshotEnabled": True,
     "balanceDisplay": True,
     "balanceRefreshSeconds": 60,
+    "agentOrchestrationMode": "adaptive",
+    "agentOrchestrationRoles": default_orchestration_roles(),
+    "agentOrchestrationMaxWorkers": 3,
+    "agentOrchestrationMaxReworkRounds": 1,
+    "memoryBootCharBudget": 6000,
+    "projectContextEnabled": True,
+    "projectContextAutoUpdate": True,
+    "projectContextBootCharBudget": 2500,
+    "promptCoachEnabled": False,
+    "promptCoachCharThreshold": 1000,
+    "promptCoachMode": "advise",
 }
 
 
@@ -202,12 +300,25 @@ def load_plugin_config(workspace: Path | None = None) -> dict[str, Any]:
         cfg["planFormat"] = "html" if str(data.get("planFormat", "")).lower() == "html" else "md"
         cfg["workflowMode"] = normalize_workflow_mode(data.get("workflowMode"))
         for key in ("userMemoryEnabled", "workspaceMemoryEnabled",
-                    "devOnlyAutoInstrument", "docsEnabled", "prototypeEnabled", "promptMigration"):
+                    "devOnlyAutoInstrument", "docsEnabled", "prototypeEnabled", "promptMigration",
+                    "projectContextEnabled", "projectContextAutoUpdate", "promptCoachEnabled"):
             if key in data:
                 cfg[key] = _coerce_bool(data[key], bool(DEFAULT_CONFIG[key]))
         cfg["satisfactionThreshold"] = _coerce_int(data.get("satisfactionThreshold"), 3, 1, 10)
         cfg["bugfixThreshold"] = _coerce_int(data.get("bugfixThreshold"), 2, 1, 10)
         cfg["retentionDays"] = _coerce_int(data.get("retentionDays"), 30, 1, 365)
+        for key, low, high in (
+            ("agentOrchestrationMaxWorkers", 1, 8),
+            ("agentOrchestrationMaxReworkRounds", 0, 3),
+            ("memoryBootCharBudget", 500, 50000),
+            ("projectContextBootCharBudget", 200, 20000),
+            ("promptCoachCharThreshold", 100, 50000),
+        ):
+            cfg[key] = _coerce_int(data.get(key), int(DEFAULT_CONFIG[key]), low, high)
+        mode = str(data.get("agentOrchestrationMode") or "").strip().lower()
+        cfg["agentOrchestrationMode"] = mode if mode in ORCHESTRATION_MODES else "adaptive"
+        cfg["agentOrchestrationRoles"] = normalize_orchestration_roles(data.get("agentOrchestrationRoles"))
+        cfg["promptCoachMode"] = "advise"
     for key in ("workspaceDataDir", "debugLogDir", "docsDir", "prototypeFile"):
         cfg[key] = safe_workspace_relative(cfg.get(key), str(DEFAULT_CONFIG[key]))
     cfg["language"] = str(cfg.get("language") or "zh-CN")[:20]
@@ -367,6 +478,12 @@ def configure_stdout() -> None:
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(Exception):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def configure_stdio() -> None:
+    configure_stdout()
+    with contextlib.suppress(Exception):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 
 
 def emit(text: str = "") -> None:

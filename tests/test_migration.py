@@ -98,7 +98,7 @@ class MigrationTests(unittest.TestCase):
             migration.plugin_target("kimi", "\\\\server\\share")
 
     def test_legacy_conflict_does_not_overwrite(self) -> None:
-        legacy = self.tmp / "legacy-home" / ".dsh" / "programmer-workflow" / "memory"
+        legacy = self.tmp / "legacy-home" / ".workflow-companion" / "memory"
         legacy.mkdir(parents=True)
         (legacy / "memory.json").write_text(json.dumps({
             "schema": 1, "scope": "user", "entries": [{"id": "legacy", "status": "active", "text": "legacy"}],
@@ -111,7 +111,7 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(Path(result["report"]).exists())
 
     def test_legacy_import_preserves_proposed(self) -> None:
-        legacy = self.tmp / "legacy-home" / ".dsh" / "programmer-workflow"
+        legacy = self.tmp / "legacy-home" / ".workflow-companion"
         (legacy / "memory").mkdir(parents=True)
         (legacy / "memory" / "memory.json").write_text(json.dumps({
             "schema": 1, "scope": "user", "entries": [
@@ -124,6 +124,33 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(result["status"], "imported")
         entries = json.loads((self.memory / "memory.json").read_text(encoding="utf-8"))["entries"]
         self.assertEqual({entry["id"]: entry["status"] for entry in entries}, {"l-active": "active", "l-proposed": "proposed"})
+
+    def test_cross_host_dsh_memory_is_not_discovered_or_imported(self) -> None:
+        source = self.tmp / "legacy-home" / ".dsh" / "programmer-workflow"
+        source.mkdir(parents=True)
+        (source / "memory.json").write_text(json.dumps({"entries": [{"id": "dsh", "status": "active"}]}), encoding="utf-8")
+        self.assertNotIn(str(source), migration.legacy_status("kimi")["candidates"])
+        before = (self.memory / "memory.json").read_bytes()
+        with self.assertRaisesRegex(migration.MigrationError, "cross-host DSH memory import is disabled"):
+            migration.legacy_import("kimi", source=source, apply_now=True)
+        self.assertEqual((self.memory / "memory.json").read_bytes(), before)
+        self.assertFalse((hosts.plugin_root("kimi") / "legacy-import.json").exists())
+        # A custom DSH_HOME (not ~/.dsh) must be guarded through the same root
+        # resolution the CLI uses for storage.
+        custom_home = self.tmp / "custom-dsh-home"
+        os.environ["DSH_HOME"] = str(custom_home)
+        custom_source = custom_home / "programmer-workflow"
+        custom_source.mkdir(parents=True)
+        (custom_source / "memory.json").write_text(
+            json.dumps({"entries": [{"id": "custom-dsh", "status": "active"}]}), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(migration.MigrationError, "cross-host DSH memory import is disabled"):
+            migration.legacy_import("kimi", source=custom_source, apply_now=True)
+        self.assertEqual((self.memory / "memory.json").read_bytes(), before)
+        self.assertEqual(
+            migration.legacy_status("kimi")["candidates"],
+            [str(self.tmp / "legacy-home" / ".workflow-companion")],
+        )
 
     def test_plugin_target_is_host_scoped(self) -> None:
         self.assertEqual(migration.plugin_target("kimi", self.target_root), (self.target_root / ".kimi-code" / "programmer-workflow").resolve())

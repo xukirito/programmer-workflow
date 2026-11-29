@@ -81,6 +81,8 @@
         <a class="pwf-nav-link" href="#pwf-section-data" data-section-link="data" aria-current="location">插件数据</a>
         <a class="pwf-nav-link" href="#pwf-section-workspace" data-section-link="workspace">工作区输出</a>
         <a class="pwf-nav-link" href="#pwf-section-memory" data-section-link="memory">记忆</a>
+        <a class="pwf-nav-link" href="#pwf-section-orchestration" data-section-link="orchestration" data-expert-host>Agent 编排</a>
+        <a class="pwf-nav-link" href="#pwf-section-context" data-section-link="context" data-expert-host>工程摘要与话术</a>
         <a class="pwf-nav-link" href="#pwf-section-workflow" data-section-link="workflow">工作流与调试</a>
         <a class="pwf-nav-link" href="#pwf-section-docs" data-section-link="docs">文档与原型</a>
         <a class="pwf-nav-link" href="#pwf-section-migration" data-section-link="migration">数据迁移</a>
@@ -188,7 +190,77 @@
               <button type="button" class="pwf-switch" role="switch" aria-checked="true" data-switch="workspaceMemoryEnabled" aria-labelledby="lbl-workspaceMemoryEnabled"><span class="pwf-switch-knob" aria-hidden="true"></span></button>
             </div>
           </div>
+          <div class="pwf-field" data-field="memoryBootCharBudget" data-expert-host>
+            <label class="pwf-label" for="f-memoryBootCharBudget">启动记忆字符预算</label>
+            <input class="pwf-input" id="f-memoryBootCharBudget" data-field-input="memoryBootCharBudget" type="number" min="500" max="50000" step="1" inputmode="numeric">
+            <p class="pwf-help">两级 active 记忆合计，core 条目优先；超出时明确报告，不自动批准或删除。</p>
+          </div>
           <p class="pwf-footnote">已有记忆不会因关闭开关而删除；它们仍保存在各自的 memory.json / MEMORY.md 中。</p>
+        </section>
+
+        <section class="pwf-card" id="pwf-section-orchestration" data-section="orchestration" data-expert-host aria-labelledby="pwf-h-orchestration">
+          <header class="pwf-card-head">
+            <div class="pwf-card-heading">
+              <h2 class="pwf-card-title" id="pwf-h-orchestration">Agent 编排与专家模型</h2>
+              <p class="pwf-card-desc">默认自适应：简单任务直接执行；只有复杂且可分离的任务才使用程序修改和文档编辑专家。同文件 Worker 按队列、互斥锁和哈希串行。</p>
+            </div>
+          </header>
+          <div class="pwf-toggle-list pwf-toggle-list--single">
+            <div class="pwf-toggle-row">
+              <div class="pwf-toggle-text">
+                <h3 class="pwf-toggle-title" id="lbl-agentOrchestrationEnabled">启用 Agent 编排</h3>
+                <p class="pwf-toggle-desc">开启后复杂且可分离的任务才拆给专家：隔离上下文、同文件锁和证据评审更可靠，但模型调用、时延和 token 成本更高；简单任务仍直接处理。关闭后所有任务保持单 Agent，模型和工单配置保留；遇到复杂需求只会提示可开启及优缺点，不会静默开启。</p>
+              </div>
+              <button type="button" class="pwf-switch" role="switch" aria-checked="true" data-orchestration-toggle aria-labelledby="lbl-agentOrchestrationEnabled"><span class="pwf-switch-knob" aria-hidden="true"></span></button>
+            </div>
+          </div>
+          <div class="pwf-field-grid">
+            <div class="pwf-field" data-field="agentOrchestrationMode">
+              <label class="pwf-label" for="f-agentOrchestrationMode">编排模式</label>
+              <select class="pwf-select" id="f-agentOrchestrationMode" data-field-input="agentOrchestrationMode">
+                <option value="off">关闭</option>
+                <option value="adaptive">自适应（仅复杂任务按需编排）</option>
+                <option value="always">复杂任务始终编排（简单任务仍直接处理）</option>
+              </select>
+            </div>
+            <div class="pwf-field" data-field="agentOrchestrationMaxWorkers">
+              <label class="pwf-label" for="f-agentOrchestrationMaxWorkers">最大并行 Worker</label>
+              <input class="pwf-input" id="f-agentOrchestrationMaxWorkers" data-field-input="agentOrchestrationMaxWorkers" type="number" min="1" max="8" step="1">
+            </div>
+            <div class="pwf-field" data-field="agentOrchestrationMaxReworkRounds">
+              <label class="pwf-label" for="f-agentOrchestrationMaxReworkRounds">每工单最大返工轮数</label>
+              <input class="pwf-input" id="f-agentOrchestrationMaxReworkRounds" data-field-input="agentOrchestrationMaxReworkRounds" type="number" min="0" max="3" step="1">
+            </div>
+          </div>
+          <p class="pwf-help">Kimi 的 model 填 secondary_model 池 alias，provider 不生效（仅 DSH 使用）；DSH 填允许列表中的 provider + model。lead 是 PM 主会话偏好，使用宿主当前主模型，不会自动派发或切换；填错只会在 boot/status 警告，不阻断编排初始化。code/docs 是执行默认模型，complex 工单可升级到 escalation，reviewer 固定走其配置。无效显式 Worker/Reviewer 路由会报错，不静默回退。</p>
+          <div id="pwf-role-fields"></div>
+        </section>
+
+        <section class="pwf-card" id="pwf-section-context" data-section="context" data-expert-host aria-labelledby="pwf-h-context">
+          <header class="pwf-card-head">
+            <div class="pwf-card-heading">
+              <h2 class="pwf-card-title" id="pwf-h-context">工程摘要与话术提示</h2>
+              <p class="pwf-card-desc">启动只加载短索引，专题按需读取；话术检查不自动改写，也不保存原始输入。</p>
+            </div>
+          </header>
+          <div class="pwf-toggle-list">
+            <div class="pwf-toggle-row" data-field="projectContextEnabled">
+              <div class="pwf-toggle-text"><h3 class="pwf-toggle-title" id="lbl-projectContextEnabled">工程上下文摘要</h3><p class="pwf-toggle-desc">架构、功能、硬件、协议、SDK/API 专题按证据哈希维护。</p></div>
+              <button type="button" class="pwf-switch" role="switch" aria-checked="true" data-switch="projectContextEnabled" aria-labelledby="lbl-projectContextEnabled"><span class="pwf-switch-knob" aria-hidden="true"></span></button>
+            </div>
+            <div class="pwf-toggle-row" data-field="projectContextAutoUpdate">
+              <div class="pwf-toggle-text"><h3 class="pwf-toggle-title" id="lbl-projectContextAutoUpdate">验证后增量更新摘要</h3><p class="pwf-toggle-desc">只更新证据文件发生变化的专题，不重新总结全仓库。</p></div>
+              <button type="button" class="pwf-switch" role="switch" aria-checked="true" data-switch="projectContextAutoUpdate" aria-labelledby="lbl-projectContextAutoUpdate"><span class="pwf-switch-knob" aria-hidden="true"></span></button>
+            </div>
+            <div class="pwf-toggle-row" data-field="promptCoachEnabled">
+              <div class="pwf-toggle-text"><h3 class="pwf-toggle-title" id="lbl-promptCoachEnabled">长输入话术提示</h3><p class="pwf-toggle-desc">先给你优化方向，由你修改或按原文继续；默认关闭。</p></div>
+              <button type="button" class="pwf-switch" role="switch" aria-checked="false" data-switch="promptCoachEnabled" aria-labelledby="lbl-promptCoachEnabled"><span class="pwf-switch-knob" aria-hidden="true"></span></button>
+            </div>
+          </div>
+          <div class="pwf-field-grid">
+            <div class="pwf-field" data-field="projectContextBootCharBudget"><label class="pwf-label" for="f-projectContextBootCharBudget">工程索引启动字符预算</label><input class="pwf-input" id="f-projectContextBootCharBudget" data-field-input="projectContextBootCharBudget" type="number" min="200" max="20000" step="1"></div>
+            <div class="pwf-field" data-field="promptCoachCharThreshold"><label class="pwf-label" for="f-promptCoachCharThreshold">话术检查字符阈值</label><input class="pwf-input" id="f-promptCoachCharThreshold" data-field-input="promptCoachCharThreshold" type="number" min="100" max="50000" step="1"></div>
+          </div>
         </section>
 
         <section class="pwf-card" id="pwf-section-workflow" data-section="workflow" aria-labelledby="pwf-h-workflow">

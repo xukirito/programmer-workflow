@@ -1,6 +1,6 @@
 {
   "name": "programmer-workflow",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Per-host approval-gated memory, plan/full-authority workflow, environment preflight, model-based screenshot recognition, stall escalation, instrumented debugging, offline architecture/feature docs, design prototypes, and separate plugin/runtime migration.",
   "author": {
     "name": "Programmer Workflow Contributors"
@@ -9,6 +9,7 @@
   "homepage": "http://127.0.0.1:8765/quick?host=kimi",
   "keywords": ["memory", "debugging", "environment", "screenshot", "model-vision", "architecture", "prototype", "workflow", "agent-skills"],
   "skills": "./skills/",
+  "agents": "./agents/",
   "systemPromptPath": "./SYSTEM.md",
   "sessionStart": {
     "skill": "programmer-workflow"
@@ -19,6 +20,11 @@
       "event": "SessionStart",
       "command": "python ./scripts/kimi_settings_hook.py",
       "timeout": 10
+    },
+    {
+      "event": "UserPromptSubmit",
+      "command": "python -X utf8 ./scripts/kimi_prompt_hook.py",
+      "timeout": 5
     }
   ],
   "interface": {

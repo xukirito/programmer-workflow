@@ -1,6 +1,6 @@
 # AGENTS.md · Programmer Workflow repository
 
-This repository builds a portable Agent Skill / plugin. The installable payload is `skills/programmer-workflow/`; the root also holds host manifests, installers, examples, tests, and this project's own docs.
+This repository builds a portable Agent Skill / plugin. The installable payloads are `skills/programmer-workflow/` plus the DSH/Kimi expert skills `skills/programmer-code-editor/` and `skills/programmer-docs-editor/`; the root also holds host manifests, installers, examples, tests, and this project's own docs.
 
 ## Read first
 
@@ -11,6 +11,7 @@ This repository builds a portable Agent Skill / plugin. The installable payload 
 
 ## Development rules
 
+- **Quality before token reduction**: simple tasks stay direct; complex tasks use minimal sufficient context and bounded orchestration. Never accept a token-saving change that lowers requirement compliance, test reliability, or review quality.
 - **Do not hand-edit generated HTML** (`docs/Architecture.html`, `docs/Features.html`, `examples/demo-output/*.html`, `Prototype.html`). Edit the spec or templates and re-render.
 - **Keep `SKILL.md` frontmatter description ≤ 500 chars** (DSH catalog limit). The test suite checks it.
 - **No third-party runtime dependencies.** Python standard library only; HTML/CSS/JS must work offline with no CDN.
@@ -37,17 +38,18 @@ python examples/build_prototype_spec.py
 ## Test expectations
 
 - Python 3.8+ (3.8 is supported even though it is EOL).
-- `WC_NODE` may point to a Node binary for inline-JS syntax checks; otherwise that check is skipped.
+- `tests/run_tests.py` auto-detects Node on PATH for JS/host checks; `WC_NODE` may override the binary. If neither is available, those checks are skipped. `WC_SKIP_NODE=1` (or `WC_NODE=none`) skips them explicitly. Node lower than the `package.json` `engines` requirement prints one warning; tests inside a sandbox that forbids piped child stdio report explicit `SKIP:` lines for real-spawn checks while keeping the injected-runner assertions.
 - Tests use `.tmp-tests/` under the workspace because the host sandbox may deny the system temp directory.
 - The installer DryRun test is Windows-only and uses `-ExecutionPolicy Bypass`.
 
 ## Package layout
 
 - `skills/programmer-workflow/scripts/companion.py` — CLI entry (including `settings`).
-- `skills/programmer-workflow/scripts/lib/` — memory, scan, debug, stall, render, strict `config.py`, local `settings.py`, environment preflight and model-vision `screenshot.py` capture.
+- `skills/programmer-workflow/scripts/lib/` — memory, bounded project context, adaptive orchestration and same-file locks, prompt coaching, scan, debug, stall, render, strict `config.py`, local `settings.py`, environment preflight and model-vision `screenshot.py` capture.
+- `skills/programmer-code-editor/` / `skills/programmer-docs-editor/` — the two execution expert Skills; `agents/` contains Kimi worker/reviewer roles without model frontmatter.
 - `skills/programmer-workflow/scripts/platform/` — Windows capture helper; writes UTF-8 and requires a UTF-8 BOM for Windows PowerShell 5.
 - `skills/programmer-workflow/templates/` — `base.css`, `docs.*`, `prototype.*`, `review.js`, `settings.html/css/js`.
-- `kimi.plugin.json` + `SYSTEM.md` + `commands/` + `scripts/kimi_settings_hook.py` + `Open-Settings.vbs` — Kimi plugin surface; Windows users double-click the VBS launcher, while `settings.md` remains the fallback.
+- `kimi.plugin.json` + `SYSTEM.md` + `commands/` + `scripts/kimi_settings_hook.py` + `scripts/kimi_open_settings.py` + `Open-Settings.{vbs,cmd,sh}` — Kimi plugin surface; Windows users double-click VBS or CMD, Linux users run the shell launcher, while `settings.md` remains the fallback.
 - `.claude-plugin/plugin.json` + `.claude-plugin/marketplace.json` — Claude Code plugin surface.
 - `dsh-plugin/` — DeepSeek Harness Host/Client plugin: per-host Settings, config/status, two-stage migration preparation and `migration.html`.
 - `dsh-plugin/dsh-migration-tools/` — bundled DSH runtime migration/rollback scripts, generated into target-bound launchers by Settings.

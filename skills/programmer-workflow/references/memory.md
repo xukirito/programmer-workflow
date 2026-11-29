@@ -9,18 +9,20 @@ Memory keeps habits and workspace facts across sessions. It is deliberately simp
 | User (global) | `<host-home>/programmer-workflow/memory` for the selected host | Communication style, language, answer structure, tool preferences, “always/never” rules that apply across projects for that host |
 | Workspace | `<workspace>/.programmer-workflow/` (configurable in settings) | Project conventions, architecture decisions, environment facts, commands, “this repo is dev-only / no hardware” |
 
-Hosts are independent: DSH uses `<DSH_HOME>`, Kimi uses `<KIMI_HOME>`, CodeBuddy uses `<CODEBUDDY_HOME>`, etc. A non-DSH command must not fall back to `~/.dsh`. Old shared memory is imported once (with conflict checks), not read as a background fallback. Workspace memory belongs to the project and never moves with a host/plugin migration.
+Hosts are independent: DSH uses `<DSH_HOME>`, Kimi uses `<KIMI_HOME>`, CodeBuddy uses `<CODEBUDDY_HOME>`, etc. A non-DSH command must not fall back to `~/.dsh`. Only legacy `.workflow-companion` memory may be imported once with conflict checks. DSH memory is not a candidate for another host and explicit cross-host imports are rejected. Workspace memory belongs to the project and never moves with a host/plugin migration.
 
 A workspace root is the nearest ancestor containing `.git` or `.programmer-workflow`; otherwise the current directory. Override with `--workspace`; select the host with `--host`/`PROGRAMMER_WORKFLOW_HOST`.
 
 ## Files
 
-- `memory.json` — structured entries, including proposed/rejected audit history.
+- `memory.json` — structured entries, including proposed/rejected/archived audit history.
 - `MEMORY.md` — rendered active + proposed; the model reads this at boot.
 - `memory.lock` — short-lived write lock.
 - `README.md` — local explanation.
 
-Only `active` entries are obeyed. `proposed` entries are suggestions that need the user. `rejected` entries are kept for audit but never rendered as rules.
+Only `active` entries are obeyed. `proposed` entries are suggestions that need the user. `rejected` entries are kept for audit but never rendered as rules. `archived` entries were merged into an active target through an approved compact operation.
+
+On DSH/Kimi, `memoryBootCharBudget` bounds the combined active user/workspace boot block. `core` tagged entries load first; omitted entries stay active on disk and are reported. `memory audit` finds exact/near duplicates and budget pressure without changing anything. After user review, `memory compact --target <id> --sources <ids...> --text <replacement> --yes` atomically updates the target and archives sources with audit links. It never approves unrelated proposals.
 
 ## Entry schema
 

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 
@@ -13,6 +14,8 @@ const codebuddyHome = path.join(base, 'codebuddy')
 process.env.DSH_HOME = dshHome
 process.env.KIMI_HOME = kimiHome
 process.env.CODEBUDDY_HOME = codebuddyHome
+// Keep legacy discovery inside the sandbox: never read the developer's real home.
+process.env.PROGRAMMER_WORKFLOW_LEGACY_HOME = path.join(base, 'legacy-home')
 // "System drive" defaults to the volume the temp sandbox sits on, so a normal
 // temp path is NOT considered relocated; tests that need a moved landing set a
 // different drive explicitly.
@@ -26,12 +29,15 @@ for (const name of [
 }
 
 const handlers = {}
+const eventHandlers = {}
 const child = {
   effect(fn) { fn() },
   webServer: { register(entry) { handlers[entry.path] = entry.handler } },
 }
 const ctx = {
   inject(_names, fn) { fn(child) },
+  on(name, fn) { eventHandlers[name] = fn },
+  get() { return undefined },
 }
 const mod = await import(pathToFileURL(path.resolve('dsh-plugin/index.js')).href)
 mod.apply(ctx)
@@ -86,6 +92,15 @@ function writeCompletedStage1(home, host, target, targetRoot) {
     inventory: { counts: { active: 0, proposed: 0, rejected: 0, total: 0 }, ids: [] },
   })
 }
+const ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
+function rolesWith(current, name, route) {
+  const roles = { ...(current.agentOrchestrationRoles || {}) }
+  for (const role of ROLE_NAMES) {
+    roles[role] = { provider: '', model: '', effort: '', skill: '', ...(roles[role] || {}) }
+  }
+  roles[name] = { ...roles[name], ...route }
+  return roles
+}
 
 // ------------------------------------------------------- strict host handling
 const beforeDsh = await call('/programmer-workflow/config', 'GET', '/programmer-workflow/config?host=dsh')
@@ -109,6 +124,64 @@ assert.equal(good.status, 200)
 assert.equal(good.data.config.workflowMode, 'full-authority')
 assert.equal(good.data.config.planFormat, 'html')
 assert.ok(good.data.status.paths.config.includes('kimi'))
+
+// ------------------------------------------- integer ranges (same as Python)
+const tooManyWorkers = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh', agentOrchestrationMaxWorkers: 99,
+})
+assert.equal(tooManyWorkers.status, 400, 'out-of-range integers must be a field error, not a silent clamp')
+assert.match(tooManyWorkers.data.error, /agentOrchestrationMaxWorkers/)
+assert.match(tooManyWorkers.data.error, /1–8/, 'the error must carry the allowed range')
+const unchangedWorkers = await call('/programmer-workflow/config', 'GET', '/programmer-workflow/config?host=dsh')
+assert.notEqual(unchangedWorkers.data.config.agentOrchestrationMaxWorkers, 99)
+for (const value of [1, 8]) {
+  const saved = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+    host: 'dsh', agentOrchestrationMaxWorkers: value,
+  })
+  assert.equal(saved.status, 200, JSON.stringify(saved.data))
+  assert.equal(saved.data.config.agentOrchestrationMaxWorkers, value)
+}
+const zeroRework = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh', agentOrchestrationMaxReworkRounds: 0,
+})
+assert.equal(zeroRework.status, 200)
+assert.equal(zeroRework.data.config.agentOrchestrationMaxReworkRounds, 0)
+const tooMuchRework = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh', agentOrchestrationMaxReworkRounds: 99,
+})
+assert.equal(tooMuchRework.status, 400)
+assert.match(tooMuchRework.data.error, /agentOrchestrationMaxReworkRounds/)
+assert.match(tooMuchRework.data.error, /0–3/)
+const maxRework = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh', agentOrchestrationMaxReworkRounds: 3,
+})
+assert.equal(maxRework.status, 200)
+
+// ------------------------------------------------ Lead route save validation
+const dshBeforeLead = await call('/programmer-workflow/config', 'GET', '/programmer-workflow/config?host=dsh')
+const unpairedLead = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh',
+  agentOrchestrationRoles: rolesWith(dshBeforeLead.data.config, 'lead', { provider: '', model: 'lead-model' }),
+})
+assert.equal(unpairedLead.status, 400, 'an unpaired DSH Lead route must be caught when saving')
+assert.match(unpairedLead.data.error, /agentOrchestrationRoles\.lead\.model/)
+const pairedLead = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh',
+  agentOrchestrationRoles: rolesWith(dshBeforeLead.data.config, 'lead', { provider: 'pref-provider', model: 'lead-model' }),
+})
+assert.equal(pairedLead.status, 200, JSON.stringify(pairedLead.data))
+assert.equal(pairedLead.data.config.agentOrchestrationRoles.lead.provider, 'pref-provider')
+const kimiBeforeLead = await call('/programmer-workflow/config', 'GET', '/programmer-workflow/config?host=kimi')
+const kimiLeadAlias = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=kimi', {
+  host: 'kimi',
+  agentOrchestrationRoles: rolesWith(kimiBeforeLead.data.config, 'lead', { provider: '', model: 'kimi-alias' }),
+})
+assert.equal(kimiLeadAlias.status, 200, 'Kimi Lead uses a secondary_model alias, not a provider')
+assert.equal(kimiLeadAlias.data.config.agentOrchestrationRoles.lead.model, 'kimi-alias')
+await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh',
+  agentOrchestrationRoles: rolesWith(pairedLead.data.config, 'lead', { provider: '', model: '' }),
+})
 
 // ------------------------------------------------- reset only affects one host
 const dshSaved = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
@@ -141,6 +214,51 @@ writeJson(path.join(codebuddyHome, 'skills', 'programmer-workflow', 'scripts', '
 const readyCodebuddy = await call('/programmer-workflow/status', 'GET', '/programmer-workflow/status?host=codebuddy')
 assert.equal(readyCodebuddy.data.pluginMigration.ready, true)
 assert.ok(readyCodebuddy.data.pluginMigration.cliPath.includes('companion.py'))
+
+// ------------------------------- cross-host DSH memory is never importable
+// A custom DSH_HOME (not ~/.dsh) must still be guarded.
+const dshPrivateMemory = path.join(dshHome, 'private-dsh-memory')
+writeJson(path.join(dshPrivateMemory, 'memory.json'), {
+  schema: 1, scope: 'user', entries: [{ id: 'dsh-only', status: 'active', kind: 'habit', text: 'dsh' }],
+})
+const foreignImport = await call('/programmer-workflow/plugin-migration/legacy-import', 'POST',
+  '/programmer-workflow/plugin-migration/legacy-import', { host: 'kimi', source: dshPrivateMemory })
+assert.equal(foreignImport.status, 400, JSON.stringify(foreignImport.data))
+assert.match(foreignImport.data.error, /禁止跨宿主导入 DSH/)
+assert.equal(
+  fs.existsSync(path.join(kimiHome, 'programmer-workflow', 'memory', 'memory.json')), false,
+  'a rejected cross-host import must not write target memory',
+)
+assert.equal(
+  fs.existsSync(path.join(kimiHome, 'programmer-workflow', 'legacy-import.json')), false,
+  'a rejected cross-host import must not leave an import marker',
+)
+const legacyDshMemory = path.join(base, 'legacy-home', '.dsh', 'programmer-workflow')
+writeJson(path.join(legacyDshMemory, 'memory.json'), { schema: 1, scope: 'user', entries: [] })
+const foreignLegacyImport = await call('/programmer-workflow/plugin-migration/legacy-import', 'POST',
+  '/programmer-workflow/plugin-migration/legacy-import', { host: 'kimi', source: legacyDshMemory })
+assert.equal(foreignLegacyImport.status, 400)
+assert.match(foreignLegacyImport.data.error, /禁止跨宿主导入 DSH/)
+const kimiLegacyState = await call('/programmer-workflow/status', 'GET', '/programmer-workflow/status?host=kimi')
+const kimiLegacy = kimiLegacyState.data.pluginData.legacy
+assert.equal(kimiLegacy.hasMemory, false)
+assert.ok(
+  kimiLegacy.candidates.every((candidate) => !candidate.toLowerCase().includes(`${path.sep}.dsh`)),
+  'the Kimi settings page must not offer a DSH memory source',
+)
+// DSH's own legal legacy migration is not affected by the cross-host guard.
+const ownDshHome = path.join(base, 'dsh-own-home')
+const savedDshHome = process.env.DSH_HOME
+process.env.DSH_HOME = ownDshHome
+const ownLegacySource = path.join(ownDshHome, 'legacy-shared')
+writeJson(path.join(ownLegacySource, 'memory.json'), {
+  schema: 1, scope: 'user', entries: [{ id: 'own-legacy', status: 'active', kind: 'habit', text: 'own' }],
+})
+const ownImport = await call('/programmer-workflow/plugin-migration/legacy-import', 'POST',
+  '/programmer-workflow/plugin-migration/legacy-import', { host: 'dsh', source: ownLegacySource })
+assert.equal(ownImport.status, 200, JSON.stringify(ownImport.data))
+assert.ok(fs.existsSync(path.join(ownDshHome, 'programmer-workflow', 'memory', 'memory.json')))
+process.env.DSH_HOME = savedDshHome
 
 // ------------------------------------------------------------- stage 1 (DSH)
 writeJson(path.join(dshHome, 'skills', 'programmer-workflow', 'scripts', 'companion.py'), { stub: true })
@@ -373,19 +491,142 @@ assert.ok(status.data.pluginData.globalRoot.includes('codebuddy'))
 const dshStatus = await call('/programmer-workflow/status', 'GET', '/programmer-workflow/status?host=dsh')
 assert.notEqual(status.data.pluginData.globalRoot, dshStatus.data.pluginData.globalRoot)
 
-// UTF-8 output must be decoded as a stream, not as independent chunks: the
-// first write deliberately ends in the middle of a Chinese character.
-const encodingProbe = path.join(base, 'utf8-probe.py')
-fs.writeFileSync(encodingProbe, [
-  "import os, time",
-  "payload = '中文识别结果'.encode('utf-8')",
-  "os.write(1, payload[:2])",
-  "time.sleep(0.05)",
-  "os.write(1, payload[2:])",
-].join('\n'), 'utf8')
-const encodingResult = await mod.runCompanion(encodingProbe, [], 5000)
-assert.equal(encodingResult.code, 0, encodingResult.stderr)
-assert.equal(encodingResult.stdout, '中文识别结果')
+// ------------------------- real subprocess capability (spawn EPERM in some sandboxes)
+function probeSubprocessSpawn() {
+  if (process.env.WC_FORCE_NO_SPAWN === '1') {
+    return { ok: false, reason: 'simulated spawn EPERM (WC_FORCE_NO_SPAWN=1)' }
+  }
+  try {
+    const probe = spawnSync(process.execPath, ['-e', 'process.exit(0)'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+      windowsHide: true,
+    })
+    if (probe.error) {
+      return { ok: false, reason: `subprocess spawn unavailable in this sandbox (${probe.error.code || probe.error.message})` }
+    }
+    if (probe.status !== 0) return { ok: false, reason: `node subprocess probe exited ${probe.status}` }
+    return { ok: true, reason: '' }
+  } catch (error) {
+    return { ok: false, reason: `subprocess spawn unavailable in this sandbox (${error.code || error.message})` }
+  }
+}
+const spawnCapability = probeSubprocessSpawn()
+const skippedChecks = []
+function skipCheck(name, reason) {
+  skippedChecks.push(name)
+  console.log(`SKIP: ${name} — ${reason}`)
+}
 
-console.log('host plugin tests ok')
+// ------------------------------------------------------ native prompt coach
+assert.equal(typeof eventHandlers['agent/pre-step'], 'function')
+assert.equal(typeof mod.promptCoachPreStep, 'function', 'the coach decision must be injectable for sandboxed tests')
+const originalMessage = {
+  id: 'original', role: 'user', source: { kind: 'user' },
+  content: [{ type: 'text', text: '请优化一下。'.repeat(100) }],
+}
+const mainAgent = { session: { header: { origin: 'user', delegationDepth: 0 } } }
+const childAgent = { session: { header: { origin: 'subagent', delegationDepth: 1 } } }
+let nextCalls = 0
+const nextStep = async () => {
+  nextCalls += 1
+  return { kind: 'enter', messages: [originalMessage] }
+}
+let decision = await eventHandlers['agent/pre-step']({ agent: mainAgent, messages: [originalMessage], signal: new AbortController().signal }, nextStep)
+assert.equal(decision.messages.length, 1, 'disabled coach stays transparent')
+assert.equal(nextCalls, 1)
+const enableCoach = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
+  host: 'dsh', promptCoachEnabled: true, promptCoachCharThreshold: 100,
+})
+assert.equal(enableCoach.status, 200, JSON.stringify(enableCoach.data))
+
+// Decision coverage uses an injected runner: no child process, so it also runs
+// where the sandbox forbids piped stdio. The real spawn is covered below when
+// the capability probe succeeds.
+const stubCalls = []
+async function stubRunner(cli, args, timeoutMs, input, cwd) {
+  stubCalls.push({ cli, args, timeoutMs, input, cwd })
+  return {
+    code: 0,
+    stdout: JSON.stringify({ triggered: true, additional_context: 'PROMPT COACH\n- 补充目标' }),
+    stderr: '',
+  }
+}
+nextCalls = 0
+decision = await mod.promptCoachPreStep(
+  ctx, { agent: mainAgent, messages: [originalMessage], signal: new AbortController().signal }, nextStep, stubRunner,
+)
+assert.equal(decision.kind, 'enter')
+assert.equal(decision.messages.length, 2)
+assert.equal(decision.messages[1].source.kind, 'programmer-workflow-prompt-coach')
+assert.match(decision.messages[1].content[0].text, /PROMPT COACH/)
+assert.equal(nextCalls, 1, 'each pre-step delegates exactly once')
+assert.equal(stubCalls.length, 1, 'the injected runner replaces the real subprocess')
+assert.ok(stubCalls[0].args.includes('prompt-coach'))
+assert.ok(stubCalls[0].args.includes('--host'))
+assert.ok(stubCalls[0].args.includes('dsh'))
+assert.equal(JSON.parse(stubCalls[0].input).prompt, originalMessage.content[0].text)
+assert.equal(stubCalls[0].timeoutMs, 8000)
+
+const shortMessage = { ...originalMessage, content: [{ type: 'text', text: 'short' }] }
+nextCalls = 0
+decision = await mod.promptCoachPreStep(
+  ctx, { agent: mainAgent, messages: [shortMessage], signal: new AbortController().signal }, nextStep, stubRunner,
+)
+assert.equal(decision.messages.length, 1)
+assert.equal(nextCalls, 1)
+assert.equal(stubCalls.length, 1, 'a short prompt must not spawn the checker')
+nextCalls = 0
+decision = await mod.promptCoachPreStep(
+  ctx, { agent: childAgent, messages: [originalMessage], signal: new AbortController().signal }, nextStep, stubRunner,
+)
+assert.equal(decision.messages.length, 1, 'subagent prompts never receive user prompt coaching')
+assert.equal(nextCalls, 1, 'subagent skip delegates once without spawning Python')
+assert.equal(stubCalls.length, 1)
+const bypassMessage = { ...originalMessage, content: [{ type: 'text', text: originalMessage.content[0].text + '\n按原文继续' }] }
+nextCalls = 0
+decision = await mod.promptCoachPreStep(
+  ctx, { agent: mainAgent, messages: [bypassMessage], signal: new AbortController().signal }, nextStep, stubRunner,
+)
+assert.equal(decision.messages.length, 1, '按原文继续 bypasses the coach')
+assert.equal(stubCalls.length, 1)
+nextCalls = 0
+decision = await mod.promptCoachPreStep(
+  ctx, { agent: mainAgent, messages: [originalMessage], signal: new AbortController().signal }, nextStep,
+  async () => ({ code: 1, stdout: '', stderr: 'runner failed' }),
+)
+assert.equal(decision.messages.length, 1, 'a failing runner stays fail-open')
+assert.equal(nextCalls, 1)
+
+if (spawnCapability.ok) {
+  // Real end-to-end: the registered handler spawns Python and decodes UTF-8.
+  nextCalls = 0
+  decision = await eventHandlers['agent/pre-step'](
+    { agent: mainAgent, messages: [originalMessage], signal: new AbortController().signal }, nextStep,
+  )
+  assert.equal(decision.kind, 'enter')
+  assert.equal(decision.messages.length, 2, 'the real prompt-coach injection adds one notice')
+  assert.equal(decision.messages[1].source.kind, 'programmer-workflow-prompt-coach')
+  assert.match(decision.messages[1].content[0].text, /PROMPT COACH/)
+  assert.equal(nextCalls, 1)
+
+  // UTF-8 output must be decoded as a stream, not as independent chunks: the
+  // first write deliberately ends in the middle of a Chinese character.
+  const encodingProbe = path.join(base, 'utf8-probe.py')
+  fs.writeFileSync(encodingProbe, [
+    "import os, time",
+    "payload = '中文识别结果'.encode('utf-8')",
+    "os.write(1, payload[:2])",
+    "time.sleep(0.05)",
+    "os.write(1, payload[2:])",
+  ].join('\n'), 'utf8')
+  const encodingResult = await mod.runCompanion(encodingProbe, [], 5000)
+  assert.equal(encodingResult.code, 0, encodingResult.stderr)
+  assert.equal(encodingResult.stdout, '中文识别结果')
+} else {
+  skipCheck('real prompt-coach subprocess', spawnCapability.reason)
+  skipCheck('UTF-8 stream probe', spawnCapability.reason)
+}
+
+console.log(`host plugin tests ok (${skippedChecks.length} real-subprocess check(s) skipped)`)
 fs.rmSync(base, { recursive: true, force: true })

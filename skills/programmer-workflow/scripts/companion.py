@@ -29,11 +29,14 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from lib import context as projectcontextlib  # noqa: E402
 from lib import debug as debuglib  # noqa: E402
 from lib import environment as envlib  # noqa: E402
 from lib import hosts as hostslib  # noqa: E402
 from lib import migration as migrationlib  # noqa: E402
+from lib import orchestration as orchestrationlib  # noqa: E402
 from lib import plan as planlib  # noqa: E402
+from lib import prompt_coach as promptcoachlib  # noqa: E402
 from lib import scan as scanlib  # noqa: E402
 from lib import screenshot as screenshotlib  # noqa: E402
 from lib import settings as settingslib  # noqa: E402
@@ -42,6 +45,7 @@ from lib.common import (  # noqa: E402
     SCHEMA_VERSION,
     SKILL_NAME,
     atomic_write_json,
+    configure_stdio,
     configure_stdout,
     docs_dir,
     emit,
@@ -76,7 +80,7 @@ from lib.memory import (  # noqa: E402
 from lib.render import pages as pagelib  # noqa: E402
 from lib.render import spec as speclib  # noqa: E402
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 
 
 # --------------------------------------------------------------------------
@@ -246,6 +250,18 @@ def cmd_memory(args: argparse.Namespace) -> int:
         return 0
     if action == "review":
         _memory_review(args.scope, args, args.json)
+        return 0
+    if action == "audit":
+        stores = [_store(args.scope, args)] if args.scope != "all" else [MemoryStore("user"), MemoryStore("workspace", workspace=_root(args))]
+        payload = {"scopes": [store.audit(int(load_plugin_config(_root(args)).get("memoryBootCharBudget", 6000))) for store in stores]}
+        emit_json(payload)
+        return 0
+    if action == "compact":
+        if not args.yes:
+            raise ValueError("memory compact requires --yes after user review")
+        store = _store(args.scope, args)
+        payload = store.compact(args.target, args.sources, text=args.text, detail=args.detail)
+        emit_json(payload)
         return 0
     if action in ("accept", "reject"):
         status = "active" if action == "accept" else "rejected"
@@ -787,6 +803,111 @@ def cmd_migrate_plugin(args: argparse.Namespace) -> int:
     return 0 if payload.get("ok", True) else 2
 
 
+def cmd_prompt_coach(args: argparse.Namespace) -> int:
+    try:
+        payload = json.load(sys.stdin)
+    except (ValueError, OSError, UnicodeError):
+        payload = {}
+    prompt = payload.get("prompt") if isinstance(payload, dict) else ""
+    config = load_plugin_config(_root(args))
+    result = {"triggered": False, "suggestions": [], "additional_context": "", "prompt_stored": False}
+    if config.get("promptCoachEnabled", False):
+        checked = promptcoachlib.inspect_prompt(prompt, int(config["promptCoachCharThreshold"]))
+        result = {**checked, "additional_context": promptcoachlib.additional_context(checked)}
+    emit_json(result)
+    return 0
+
+
+def cmd_context(args: argparse.Namespace) -> int:
+    workspace = _root(args)
+    action = args.context_action
+    if action == "init":
+        payload = projectcontextlib.initialize(workspace)
+    elif action == "check":
+        payload = projectcontextlib.check(workspace, full=args.full)
+    elif action == "upsert":
+        spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+        payload = projectcontextlib.upsert(workspace, spec)
+    elif action == "affected":
+        payload = projectcontextlib.affected(workspace, args.files)
+    elif action == "boot":
+        payload = projectcontextlib.boot(workspace, int(load_plugin_config(workspace).get("projectContextBootCharBudget", 2500)))
+    else:
+        raise ValueError(f"unknown context action: {action}")
+    emit_json(payload)
+    return 0
+
+
+def cmd_orchestration(args: argparse.Namespace) -> int:
+    workspace = _root(args)
+    action = args.orchestration_action
+    if action == "route":
+        payload = orchestrationlib.role_route(workspace, args.role, args.difficulty)
+    else:
+        run_id = getattr(args, "run", None)
+        if action == "init":
+            spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+            payload = orchestrationlib.create_run(workspace, spec)
+        elif action == "status":
+            payload = orchestrationlib.status(workspace, run_id)
+        elif action == "acquire":
+            payload = orchestrationlib.acquire(workspace, run_id, args.ticket)
+        elif action == "observe":
+            payload = {"run_id": run_id, "ticket_id": args.ticket, "hashes": orchestrationlib.observe(workspace, run_id, args.ticket)}
+        elif action in ("release", "recover"):
+            expected = {}
+            for item in getattr(args, "expected", []) or []:
+                path, separator, digest = item.rpartition("=")
+                if not separator:
+                    raise ValueError("--expected must be path=sha256")
+                expected[path.replace("\\", "/")] = digest or None
+            payload = orchestrationlib.release(
+                workspace, run_id, args.ticket, expected,
+                confirm_stopped=getattr(args, "confirm_stopped", False),
+                recovery=action == "recover",
+            )
+        elif action == "result":
+            spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+            payload = orchestrationlib.record_result(workspace, run_id, args.ticket, spec)
+        elif action == "review":
+            spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+            config = load_plugin_config(workspace)
+            payload = orchestrationlib.record_review(
+                workspace, run_id, spec, int(config["agentOrchestrationMaxReworkRounds"]),
+            )
+        elif action == "reopen":
+            config = load_plugin_config(workspace)
+            payload = orchestrationlib.reopen(
+                workspace, run_id, args.ticket, int(config["agentOrchestrationMaxReworkRounds"]),
+            )
+        elif action == "abandon":
+            payload = orchestrationlib.abandon(
+                workspace, run_id, args.ticket,
+                reason=args.reason, confirm_stopped=args.confirm_stopped,
+            )
+        elif action == "locks":
+            if args.clear:
+                if not args.run:
+                    raise ValueError(
+                        "locks --clear requires --run <run-id>; it only clears that run's owner locks "
+                        "and never abandons the run (use orchestration abandon for that)"
+                    )
+                payload = orchestrationlib.clear_locks(workspace, args.run)
+            else:
+                payload = orchestrationlib.list_locks(workspace, args.run)
+        elif action == "escalate":
+            payload = {
+                "run_id": run_id,
+                "ticket_id": args.ticket,
+                "should_escalate": orchestrationlib.should_escalate(workspace, run_id, args.ticket),
+                "route": orchestrationlib.role_route(workspace, "escalation"),
+            }
+        else:
+            raise ValueError(f"unknown orchestration action: {action}")
+    emit_json(payload)
+    return 0
+
+
 def cmd_settings(args: argparse.Namespace) -> int:
     root = _root(args)
     return settingslib.serve(
@@ -904,7 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
     q = mem_sub.add_parser("show", help="show memory")
     add_workspace(q)
     q.add_argument("--scope", choices=["user", "workspace", "all"], default="all")
-    q.add_argument("--status", choices=["active", "proposed", "rejected", "all"], default="all")
+    q.add_argument("--status", choices=["active", "proposed", "rejected", "archived", "all"], default="all")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_memory)
     for name, status in (("propose", "proposed"), ("add", "active")):
@@ -925,6 +1046,19 @@ def build_parser() -> argparse.ArgumentParser:
     add_workspace(q)
     q.add_argument("--scope", choices=["user", "workspace", "all"], default="all")
     q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_memory)
+    q = mem_sub.add_parser("audit", help="report duplicate and budget candidates without changing memory")
+    add_workspace(q)
+    q.add_argument("--scope", choices=["user", "workspace", "all"], default="all")
+    q.set_defaults(func=cmd_memory)
+    q = mem_sub.add_parser("compact", help="merge reviewed entries and archive their sources")
+    add_workspace(q)
+    q.add_argument("--scope", choices=["user", "workspace"], required=True)
+    q.add_argument("--target", required=True)
+    q.add_argument("--sources", nargs="+", required=True)
+    q.add_argument("--text", required=True)
+    q.add_argument("--detail", default="")
+    q.add_argument("--yes", action="store_true")
     q.set_defaults(func=cmd_memory)
     for name in ("accept", "reject", "forget"):
         q = mem_sub.add_parser(name, help=f"{name} entries by id prefix")
@@ -1072,6 +1206,64 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_prototype)
 
+    p = sub.add_parser("prompt-coach", help="inspect a prompt from stdin without storing it")
+    add_workspace(p)
+    p.set_defaults(func=cmd_prompt_coach)
+
+    p = sub.add_parser("context", help="maintain evidence-bound project summaries")
+    context_sub = p.add_subparsers(dest="context_action", required=True)
+    for name in ("init", "check", "boot"):
+        q = context_sub.add_parser(name)
+        add_workspace(q)
+        if name == "check":
+            q.add_argument("--full", action="store_true")
+        q.set_defaults(func=cmd_context)
+    q = context_sub.add_parser("upsert")
+    add_workspace(q)
+    q.add_argument("--spec", required=True)
+    q.set_defaults(func=cmd_context)
+    q = context_sub.add_parser("affected")
+    add_workspace(q)
+    q.add_argument("files", nargs="+")
+    q.set_defaults(func=cmd_context)
+
+    p = sub.add_parser("orchestration", help="validate tickets and coordinate same-file worker locks")
+    orchestration_sub = p.add_subparsers(dest="orchestration_action", required=True)
+    q = orchestration_sub.add_parser("init")
+    add_workspace(q)
+    q.add_argument("--spec", required=True)
+    q.set_defaults(func=cmd_orchestration)
+    q = orchestration_sub.add_parser("route")
+    add_workspace(q)
+    q.add_argument("--role", required=True)
+    q.add_argument("--difficulty", choices=["routine", "complex"], default="routine")
+    q.set_defaults(func=cmd_orchestration)
+    for name in ("status", "acquire", "observe", "release", "recover", "result", "review", "reopen", "escalate"):
+        q = orchestration_sub.add_parser(name)
+        add_workspace(q)
+        q.add_argument("--run", required=True)
+        if name not in ("status", "review"):
+            q.add_argument("--ticket", required=True)
+        if name in ("release", "recover"):
+            q.add_argument("--expected", action="append", default=[])
+        if name == "recover":
+            q.add_argument("--confirm-stopped", action="store_true")
+        if name in ("result", "review"):
+            q.add_argument("--spec", required=True)
+        q.set_defaults(func=cmd_orchestration)
+    q = orchestration_sub.add_parser("abandon")
+    add_workspace(q)
+    q.add_argument("--run", required=True)
+    q.add_argument("--ticket")
+    q.add_argument("--reason", default="")
+    q.add_argument("--confirm-stopped", action="store_true")
+    q.set_defaults(func=cmd_orchestration)
+    q = orchestration_sub.add_parser("locks")
+    add_workspace(q)
+    q.add_argument("--run")
+    q.add_argument("--clear", action="store_true", help="remove only this run's stale owner locks; requires --run and leaves run/ticket status unchanged")
+    q.set_defaults(func=cmd_orchestration)
+
     p = sub.add_parser("migrate-plugin", help="two-stage, host-scoped plugin/runtime data migration")
     mp = p.add_subparsers(dest="migration_action", required=True)
     for name in ("status", "preflight", "prepare", "apply", "rollback", "legacy-import", "runtime"):
@@ -1102,7 +1294,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    configure_stdout()
+    configure_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

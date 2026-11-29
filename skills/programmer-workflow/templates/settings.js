@@ -23,12 +23,28 @@
     'language', 'pluginMigrationTargetRoot', 'runtimeMigrationTargetRoot',
     'kimiMigrationTools'
   ]
-  var INT_FIELDS = ['satisfactionThreshold', 'bugfixThreshold', 'retentionDays']
-  var SELECT_FIELDS = ['workflowMode', 'planFormat']
+  var INT_FIELDS = [
+    'satisfactionThreshold', 'bugfixThreshold', 'retentionDays',
+    'agentOrchestrationMaxWorkers', 'agentOrchestrationMaxReworkRounds',
+    'memoryBootCharBudget', 'projectContextBootCharBudget', 'promptCoachCharThreshold'
+  ]
+  var SELECT_FIELDS = ['workflowMode', 'planFormat', 'agentOrchestrationMode']
   var BOOL_FIELDS = [
     'userMemoryEnabled', 'workspaceMemoryEnabled', 'devOnlyAutoInstrument',
-    'docsEnabled', 'prototypeEnabled', 'migrationActionEnabled', 'screenshotEnabled'
+    'docsEnabled', 'prototypeEnabled', 'migrationActionEnabled', 'screenshotEnabled',
+    'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled'
   ]
+  var ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
+  var ROLE_FIELDS = ['provider', 'model', 'effort', 'skill']
+  var ROLE_LABELS = {
+    lead: 'lead · PM / 需求汇总', code: 'code · 程序修改执行 Agent',
+    docs: 'docs · 文档编辑执行 Agent', reviewer: 'reviewer · 语义评审 Agent',
+    escalation: 'escalation · 复杂任务升级 Agent'
+  }
+  var ROLE_FIELD_LABELS = {
+    provider: 'Provider（仅 DSH 使用）', model: '默认模型（Kimi alias / DSH model）',
+    effort: '默认推理强度', skill: '专家 Skill'
+  }
 
   var state = {
     host: 'kimi',
@@ -213,6 +229,18 @@
 
   // --------------------------------------------------------------- draft state
 
+  function roleValues() {
+    var roles = {}
+    ROLE_NAMES.forEach(function (role) {
+      roles[role] = {}
+      ROLE_FIELDS.forEach(function (field) {
+        var node = document.querySelector('[data-role-input][data-role="' + role + '"][data-role-field="' + field + '"]')
+        roles[role][field] = node ? node.value : ''
+      })
+    })
+    return roles
+  }
+
   function snapshot() {
     var values = {}
     TEXT_FIELDS.forEach(function (key) {
@@ -231,6 +259,7 @@
       var node = switchFor(key)
       values[key] = Boolean(node && node.getAttribute('aria-checked') === 'true')
     })
+    values.agentOrchestrationRoles = roleValues()
     return values
   }
 
@@ -253,6 +282,7 @@
       var node = switchFor(key)
       payload[key] = Boolean(node && node.getAttribute('aria-checked') === 'true')
     })
+    payload.agentOrchestrationRoles = roleValues()
     return payload
   }
 
@@ -303,6 +333,12 @@
     if (state.data) renderLegacy(state.data.migration.legacy)
   }
 
+  function syncOrchestrationToggle() {
+    var mode = inputFor('agentOrchestrationMode')
+    var toggle = document.querySelector('[data-orchestration-toggle]')
+    if (toggle) toggle.setAttribute('aria-checked', mode && mode.value !== 'off' ? 'true' : 'false')
+  }
+
   function onDraftChange(event) {
     var node = event.target
     var key = node && (node.getAttribute('data-field-input') || node.getAttribute('data-switch'))
@@ -310,6 +346,7 @@
     if (key === 'pluginMigrationTargetRoot' || key === 'runtimeMigrationTargetRoot') {
       updateTargetPreviews()
     }
+    if (key === 'agentOrchestrationMode') syncOrchestrationToggle()
     updateDirty(true)
   }
 
@@ -340,7 +377,14 @@
       var node = switchFor(key)
       if (node) node.setAttribute('aria-checked', config[key] ? 'true' : 'false')
     })
+    all('[data-role-input]').forEach(function (node) {
+      var role = node.getAttribute('data-role')
+      var field = node.getAttribute('data-role-field')
+      var routes = config.agentOrchestrationRoles || {}
+      node.value = routes[role] && routes[role][field] ? routes[role][field] : ''
+    })
     updateTargetPreviews()
+    syncOrchestrationToggle()
   }
 
   function setPathValue(key, value, placeholder) {
@@ -399,7 +443,7 @@
     if (legacy.conflict) {
       el.dataNotices.appendChild(notice('error', '旧共享记忆与当前记忆内容不同。一次性导入只会生成冲突报告，不会覆盖当前 memory.json。'))
     } else if (legacy.source && !legacy.imported) {
-      el.dataNotices.appendChild(notice('warn', '发现旧共享记忆：' + legacy.source + '。可在“数据迁移”分组中一次性导入。'))
+      el.dataNotices.appendChild(notice('warn', '发现宿主隔离前的旧共享记忆（不是 DSH 记忆）：' + legacy.source + '。可在“数据迁移”分组中一次性导入。'))
     }
     var workspaceNote = data.migration.workspaceMemory && data.migration.workspaceMemory.note
     if (workspaceNote) el.dataNotices.appendChild(notice('info', workspaceNote))
@@ -529,9 +573,13 @@
     state.data = data
     state.host = data.host
     state.config = data.config
+    all('[data-expert-host]').forEach(function (node) {
+      node.hidden = data.host !== 'dsh' && data.host !== 'kimi'
+    })
     renderHeader(data)
     renderHostTabs(data)
     fillForm(data.config)
+    updateRoleProviderFields(data.host)
     renderPaths(data)
     renderNotices(data)
     renderMigration(data.migration)
@@ -941,6 +989,64 @@
 
   // -------------------------------------------------------------------- wiring
 
+  function buildRoleFields() {
+    var container = byId('pwf-role-fields')
+    if (!container) return
+    ROLE_NAMES.forEach(function (role) {
+      var card = document.createElement('section')
+      card.className = 'pwf-step'
+      var title = document.createElement('h3')
+      title.className = 'pwf-step-title'
+      title.textContent = ROLE_LABELS[role] || role
+      card.appendChild(title)
+      var grid = document.createElement('div')
+      grid.className = 'pwf-field-grid'
+      ROLE_FIELDS.forEach(function (field) {
+        var wrap = document.createElement('div')
+        wrap.className = 'pwf-field'
+        var label = document.createElement('label')
+        label.className = 'pwf-label'
+        label.textContent = ROLE_FIELD_LABELS[field] || field
+        var input = document.createElement('input')
+        input.className = 'pwf-input'
+        input.id = 'f-role-' + role + '-' + field
+        input.maxLength = 200
+        input.setAttribute('data-role-input', '')
+        input.setAttribute('data-role', role)
+        input.setAttribute('data-role-field', field)
+        label.htmlFor = input.id
+        wrap.appendChild(label)
+        wrap.appendChild(input)
+        if (field === 'provider') {
+          var hint = document.createElement('p')
+          hint.className = 'pwf-help'
+          hint.setAttribute('data-role-provider-hint', '')
+          wrap.appendChild(hint)
+        }
+        grid.appendChild(wrap)
+      })
+      card.appendChild(grid)
+      container.appendChild(card)
+    })
+  }
+
+  // The provider field only means something on DSH. Kimi selects a model by
+  // secondary_model alias, so showing an editable provider invites a value the
+  // host ignores.
+  function updateRoleProviderFields(host) {
+    var kimi = host === 'kimi'
+    all('[data-role-input][data-role-field="provider"]').forEach(function (node) {
+      node.disabled = kimi
+      node.title = kimi ? 'Kimi 不使用 provider；请在 model 填 secondary_model 池 alias。' : ''
+      node.placeholder = kimi ? '仅 DSH 使用' : ''
+    })
+    all('[data-role-provider-hint]').forEach(function (node) {
+      node.textContent = kimi
+        ? 'Kimi 忽略 provider，只用 model 里的 secondary_model 池 alias。'
+        : '仅 DSH 使用：DSH 需要成对的 provider + model，留空表示继承。'
+    })
+  }
+
   function cacheElements() {
     el = {
       loading: byId('pwf-loading'),
@@ -993,6 +1099,19 @@
     })
     all('[data-switch]').forEach(function (node) {
       node.addEventListener('click', function () { toggleSwitch(node) })
+    })
+    all('[data-orchestration-toggle]').forEach(function (node) {
+      node.addEventListener('click', function () {
+        var enabled = node.getAttribute('aria-checked') !== 'true'
+        node.setAttribute('aria-checked', enabled ? 'true' : 'false')
+        var mode = inputFor('agentOrchestrationMode')
+        mode.value = enabled ? 'adaptive' : 'off'
+        onDraftChange({ target: mode })
+      })
+    })
+    all('[data-role-input]').forEach(function (node) {
+      node.addEventListener('input', onDraftChange)
+      node.addEventListener('change', onDraftChange)
     })
     all('.pwf-host-tab').forEach(function (button) {
       button.addEventListener('click', function () {
@@ -1053,6 +1172,7 @@
 
   function init() {
     cacheElements()
+    buildRoleFields()
     state.token = readToken()
     wire()
     if (!state.token) {

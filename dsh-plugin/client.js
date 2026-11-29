@@ -6,6 +6,23 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useState } = React
 
     const ENTRY_ID = 'programmer-workflow'
+    const ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
+    const ROLE_LABELS = {
+      lead: 'lead · PM / 需求汇总', code: 'code · 程序修改执行 Agent',
+      docs: 'docs · 文档编辑执行 Agent', reviewer: 'reviewer · 语义评审 Agent',
+      escalation: 'escalation · 复杂任务升级 Agent',
+    }
+    const ROLE_FIELD_LABELS = {
+      provider: 'Provider（仅 DSH 使用）', model: '默认模型（Kimi alias / DSH model）',
+      effort: '默认推理强度', skill: '专家 Skill',
+    }
+
+    function defaultRoles() {
+      const roles = Object.fromEntries(ROLE_NAMES.map((name) => [name, { provider: '', model: '', effort: '', skill: '' }]))
+      roles.code.skill = 'programmer-code-editor'
+      roles.docs.skill = 'programmer-docs-editor'
+      return roles
+    }
 
     const DEFAULTS = {
       workspaceDataDir: '.programmer-workflow',
@@ -33,6 +50,17 @@ window.__ModuleLoader__.load({
       balanceRefreshSeconds: 60,
       pluginMigrationTargetRoot: '',
       runtimeMigrationTargetRoot: '',
+      agentOrchestrationMode: 'adaptive',
+      agentOrchestrationRoles: defaultRoles(),
+      agentOrchestrationMaxWorkers: 3,
+      agentOrchestrationMaxReworkRounds: 1,
+      memoryBootCharBudget: 6000,
+      projectContextEnabled: true,
+      projectContextAutoUpdate: true,
+      projectContextBootCharBudget: 2500,
+      promptCoachEnabled: false,
+      promptCoachCharThreshold: 1000,
+      promptCoachMode: 'advise',
     }
 
     const HOST_TABS = [
@@ -51,6 +79,13 @@ window.__ModuleLoader__.load({
       const next = { ...DEFAULTS, ...source }
       next.workflowMode = ['plan', 'full-authority'].includes(next.workflowMode) ? next.workflowMode : 'plan'
       next.planFormat = next.planFormat === 'html' ? 'html' : 'md'
+      const roles = defaultRoles()
+      for (const name of ROLE_NAMES) {
+        if (next.agentOrchestrationRoles && next.agentOrchestrationRoles[name]) {
+          roles[name] = { ...roles[name], ...next.agentOrchestrationRoles[name] }
+        }
+      }
+      next.agentOrchestrationRoles = roles
       return next
     }
 
@@ -203,6 +238,17 @@ window.__ModuleLoader__.load({
 
       function value(key) { return draft[key] }
       function setValue(key, next) { setDraft(function (previous) { return { ...previous, [key]: next } }) }
+      function setRole(role, field, next) {
+        setDraft(function (previous) {
+          return {
+            ...previous,
+            agentOrchestrationRoles: {
+              ...previous.agentOrchestrationRoles,
+              [role]: { ...previous.agentOrchestrationRoles[role], [field]: next },
+            },
+          }
+        })
+      }
 
       async function copyText(text) {
         try {
@@ -398,6 +444,7 @@ window.__ModuleLoader__.load({
               h(Switch, { key: 's', label: '启动时加载工作区记忆', checked: !!value('workspaceMemoryEnabled'), disabled: busy, onChange: function (v) { setValue('workspaceMemoryEnabled', v) } }),
             ]),
           ]),
+          host === 'dsh' || host === 'kimi' ? h(Field, { key: 'memoryBudget', id: 'pwf-memory-budget', label: '启动记忆字符预算', hint: '两级 active 记忆合计；core 条目优先，超出时只报告并等待审核整理。' }, h('input', { id: 'pwf-memory-budget', type: 'number', min: 500, max: 50000, className: 'pwf-input', value: value('memoryBootCharBudget'), disabled: busy, onChange: function (e) { setValue('memoryBootCharBudget', Number(e.target.value)) } })) : null,
           h('p', { className: 'pwf-help' }, '全局记忆只属于当前宿主，其他宿主不会读取。'),
         ]),
 
@@ -423,6 +470,59 @@ window.__ModuleLoader__.load({
           ]),
           h('p', { className: 'pwf-help' }, '当前模式：' + modeLabel(modes, value('workflowMode')) + '。普通运行是否需要逐步确认由这里的模式决定；危险命令在任何模式下都会拦截。'),
         ]),
+
+        host === 'dsh' || host === 'kimi' ? h('section', { key: 'experts', className: 'pwf-card' }, [
+          h('h2', null, 'Agent 编排与专家模型'),
+          h('p', { className: 'pwf-desc' }, '简单任务直接执行；复杂任务才使用程序修改和文档编辑专家。Kimi 填 secondary_model 池中的 alias；DSH 填允许列表中的 provider + model。lead 只是 PM 主会话偏好（使用宿主当前主模型，不会自动派发或切换），code/docs 是执行默认模型，complex 工单可升级 escalation。'),
+          h('div', { className: 'pwf-row' }, [
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '启用 Agent 编排'), h('span', null, '默认自适应：开启后复杂且可分离的任务才拆给专家，隔离上下文、同文件锁和证据评审更可靠，但模型调用、时延和 token 成本更高；简单任务仍直接处理。关闭后遇到复杂需求只提示可开启及优缺点，不会静默开启。')]),
+            h(Switch, { key: 's', label: '启用 Agent 编排', checked: value('agentOrchestrationMode') !== 'off', disabled: busy, onChange: function (v) { setValue('agentOrchestrationMode', v ? 'adaptive' : 'off') } }),
+          ]),
+          h('div', { className: 'pwf-grid is-two' }, [
+            h(Field, { key: 'om', id: 'pwf-orchestration-mode', label: '编排模式' }, h('select', { id: 'pwf-orchestration-mode', className: 'pwf-input', value: value('agentOrchestrationMode'), disabled: busy, onChange: function (e) { setValue('agentOrchestrationMode', e.target.value) } }, [
+              h('option', { key: 'off', value: 'off' }, '关闭'),
+              h('option', { key: 'adaptive', value: 'adaptive' }, '自适应（仅复杂任务按需编排）'),
+              h('option', { key: 'always', value: 'always' }, '复杂任务始终编排（简单任务仍直接处理）'),
+            ])),
+            h(Field, { key: 'mw', id: 'pwf-max-workers', label: '最大并行 Worker', hint: '1–8；同一文件仍按队列和互斥锁串行。' }, h('input', { id: 'pwf-max-workers', type: 'number', min: 1, max: 8, className: 'pwf-input', value: value('agentOrchestrationMaxWorkers'), disabled: busy, onChange: function (e) { setValue('agentOrchestrationMaxWorkers', Number(e.target.value)) } })),
+            h(Field, { key: 'mr', id: 'pwf-max-rework', label: '每工单最大返工轮数', hint: '0–3；达到上限后交给用户，不无限重试。' }, h('input', { id: 'pwf-max-rework', type: 'number', min: 0, max: 3, className: 'pwf-input', value: value('agentOrchestrationMaxReworkRounds'), disabled: busy, onChange: function (e) { setValue('agentOrchestrationMaxReworkRounds', Number(e.target.value)) } })),
+          ]),
+          ...ROLE_NAMES.map(function (role) {
+            const route = value('agentOrchestrationRoles')[role]
+            return h('div', { key: role, className: 'pwf-stage' }, [
+              h('h3', { key: 'title' }, ROLE_LABELS[role] || role),
+              h('div', { key: 'grid', className: 'pwf-grid is-two' }, ['provider', 'model', 'effort', 'skill'].map(function (field) {
+                const id = 'pwf-role-' + role + '-' + field
+                const providerOnKimi = host === 'kimi' && field === 'provider'
+                const hint = field === 'skill'
+                  ? '必须填宿主真实存在的 Skill；留空表示不指定。'
+                  : field === 'provider'
+                    ? (providerOnKimi ? 'Kimi 忽略 provider，只用 model 里的 secondary_model 池 alias。' : '仅 DSH 使用：需要成对的 provider + model，留空表示继承。')
+                    : ''
+                return h(Field, { key: field, id: id, label: ROLE_FIELD_LABELS[field] || field, hint: hint }, h('input', { id: id, className: 'pwf-input', value: route[field], disabled: busy || providerOnKimi, placeholder: providerOnKimi ? '仅 DSH 使用' : '', title: providerOnKimi ? 'Kimi 不使用 provider' : '', onChange: function (e) { setRole(role, field, e.target.value) } }))
+              })),
+            ])
+          }),
+          h('p', { className: 'pwf-help' }, '显式 Worker/Reviewer 路由无效时会报错，不静默回退。lead 只是偏好：主 Agent 使用宿主当前主模型，lead 填错只会在 boot/status 警告，不阻断编排初始化；同文件 Worker 还经过哈希校验和最终回归测试。'),
+        ]) : null,
+
+        host === 'dsh' || host === 'kimi' ? h('section', { key: 'context', className: 'pwf-card' }, [
+          h('h2', null, '工程摘要与话术提示'),
+          h('div', { className: 'pwf-row' }, [
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '工程上下文摘要'), h('span', null, '启动只加载短索引，架构、功能、硬件、协议、SDK/API 专题按需读取。')]),
+            h(Switch, { key: 's', label: '工程上下文摘要', checked: !!value('projectContextEnabled'), disabled: busy, onChange: function (v) { setValue('projectContextEnabled', v) } }),
+          ]),
+          h('div', { className: 'pwf-row' }, [
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '验证后增量更新摘要'), h('span', null, '只更新证据文件发生变化的专题，不重新总结全仓库。')]),
+            h(Switch, { key: 's', label: '验证后增量更新摘要', checked: !!value('projectContextAutoUpdate'), disabled: busy, onChange: function (v) { setValue('projectContextAutoUpdate', v) } }),
+          ]),
+          h(Field, { key: 'cb', id: 'pwf-context-budget', label: '工程索引启动字符预算' }, h('input', { id: 'pwf-context-budget', type: 'number', min: 200, max: 20000, className: 'pwf-input', value: value('projectContextBootCharBudget'), disabled: busy, onChange: function (e) { setValue('projectContextBootCharBudget', Number(e.target.value)) } })),
+          h('div', { className: 'pwf-row', key: 'coach' }, [
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '长输入话术提示'), h('span', null, '本地检查缺失要素，先让你自行修改或按原文继续；不自动改写、不保存原文。')]),
+            h(Switch, { key: 's', label: '长输入话术提示', checked: !!value('promptCoachEnabled'), disabled: busy, onChange: function (v) { setValue('promptCoachEnabled', v) } }),
+          ]),
+          h(Field, { key: 'pt', id: 'pwf-prompt-threshold', label: '话术检查字符阈值', hint: '达到阈值才检查；结构完整的长输入不会被打断。' }, h('input', { id: 'pwf-prompt-threshold', type: 'number', min: 100, max: 50000, className: 'pwf-input', value: value('promptCoachCharThreshold'), disabled: busy, onChange: function (e) { setValue('promptCoachCharThreshold', Number(e.target.value)) } })),
+        ]) : null,
 
         h('section', { key: 'docs', className: 'pwf-card' }, [
           h('h2', null, '文档与界面原型'),

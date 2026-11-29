@@ -17,9 +17,14 @@ or from a local checkout root:
 dsh plugin --profile web add .
 ```
 
+After the package is published to npm, the GUI **Plugins → Add plugin** field also accepts the bare
+name `dsh-plugin-programmer-workflow`. Before publishing, that bare name returns 404; use the GitHub
+or local-package spec above. See `docs/Publish-NPM.md`.
+
 The nested `dsh-plugin/` directory is the implementation payload, not the install target.
-The root package includes `skills/programmer-workflow`, so a fresh install also gets the CLI
-and Skill; Host startup copies it to `<DSH_HOME>/skills/programmer-workflow` when absent.
+The root package includes `skills/programmer-workflow`, `skills/programmer-code-editor` and
+`skills/programmer-docs-editor`, so a fresh install also gets the CLI and both execution experts;
+Host startup copies missing skills into `<DSH_HOME>/skills/`.
 
 Remove an old `@local/programmer-workflow` bundle before installing this package; two bundles
 must not declare the same `programmer-workflow` loader entry.
@@ -43,6 +48,10 @@ must not declare the same `programmer-workflow` loader entry.
   before spawning and refuses cross-OS targets.
 - **Workflow mode** enum (`plan` / `full-authority`) with safe migration from old
   `requireRunConsent` configs (missing/invalid → `plan`; old `false` is not promoted).
+- **Adaptive DSH/Kimi expert orchestration** with configurable native model routes, code/document
+  expert Skills, ordered same-file logical mutexes, hash checks and one bounded semantic review.
+- **Project context and prompt coaching**: evidence-bound summary topics load on demand; the opt-in
+  native `agent/pre-step` coach adds local suggestions without persisting or rewriting the raw prompt.
 - **Two-stage migration**:
   1. plugin data only (`<host-home>/programmer-workflow`), with inventory, SHA-256,
      independent backup, conflict/legacy checks and a target-bound launcher;
@@ -71,7 +80,7 @@ dsh-migration-tools/     Bundled DSH runtime migration/rollback scripts
 | `GET /programmer-workflow/status?host=dsh` | Per-host status; `hosts` lists registry entries |
 | `GET|POST /programmer-workflow/config?host=kimi` | Read/save that host's own config; invalid writes return HTTP 400 |
 | `POST /programmer-workflow/plugin-migration/prepare` | Stage 1 preflight/backup/state + launcher |
-| `POST /programmer-workflow/plugin-migration/legacy-import` | One-time import; refuses overwrite on conflict |
+| `POST /programmer-workflow/plugin-migration/legacy-import` | One-time import of the pre-isolation shared root; refuses overwrite on conflict and rejects any DSH-memory source from a non-DSH host |
 | `POST /programmer-workflow/migration/prepare` | Stage 2 launcher + rollback launcher; blocked until stage 1 completes and the adapter is complete |
 | `GET /programmer-workflow/migration` | Tutorial |
 
@@ -88,6 +97,10 @@ defaults of that host only; memory data is not touched.
 - A missing host defaults to DSH only for internal calls with no value; any route or
   body carrying an unknown/misspelled host returns HTTP 400 instead of reading DSH.
 - Workspace memory belongs to the project and never moves with a global migration.
+- DSH memory (`<DSH_HOME>/programmer-workflow`) is never discovered or imported by a
+  non-DSH host, and a manual `legacy-import` source path cannot bypass that rule; the
+  old files stay untouched. Only the pre-isolation shared root `~/.workflow-companion`
+  remains a one-time explicit import.
 - A `.dsh` junction alone never proves plugin stage 1 completed; read
   `pluginMigration.status`/`verifiedAt` and the state file.
 - `retentionDays` prunes only top-level files under the plugin `artifacts/` directory.

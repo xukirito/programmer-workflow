@@ -8,12 +8,12 @@
 Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带日志的调试闭环、离线工程文档
 和设计原型。
 
-[![version](https://img.shields.io/badge/version-0.1.1--preview-orange)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.2.0--preview-orange)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#适配情况)
 
-> **当前是 v0.1.1 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。
+> **当前是 v0.2.0 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.0.md](docs/Release-Notes-0.2.0.md)。
 > 配置字段、HTML 评审契约、DSH Client bundle 和迁移脚本仍可能调整；
 > 不建议直接用于不可回滚的生产操作。真实宿主的迁移尚未由本插件验证，
 > 详见[适配情况](#适配情况)与 [docs/Migration.html](docs/Migration.html)。
@@ -23,7 +23,11 @@ Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带
 长对话里，Agent 经常忘记三件事：用户已经确认过的规则、上一轮为什么卡住、以及这个工程到底长什么样。
 Programmer Workflow 把这些状态放到对话之外：
 
-- **记忆有审批门**：推断出的习惯先进入 `proposed`，用户确认后才变成 `active`；不会静默生效。
+- **记忆有审批门**：推断出的习惯先进入 `proposed`，用户确认后才变成 `active`；不会静默生效。DSH/Kimi 启动加载有字符预算，重复记忆先审核再合并归档。
+- **按需专家编排**：默认 `adaptive`（设置里的“启用 Agent 编排”默认开启），简单任务直接处理；只有复杂且可分离的任务才由主 Agent 带领程序修改、文档编辑专家，最小上下文传递、一次语义评审和有界升级。Worker/Reviewer 模型路由可配置。`off` 时遇到复杂需求只提示可开启及优缺点，不会静默开启；`always` 让复杂任务始终编排（简单任务仍直接处理）。
+- **同文件写入互斥**：多个 Worker 修改同一文件时按队列串行取锁，后写者基于前写者最新哈希继续，并经过回归与集成测试，避免旧快照覆盖。
+- **工程摘要快速接手**：架构、功能、硬件、协议、SDK/API 专题带证据哈希；启动只读短索引，验证后只更新受影响专题。
+- **可选话术提示**：长输入先由本地检查缺失要素，用户自行优化或按原文继续；不自动改写、不保存原文。
 - **先计划再执行**：`workflowMode=plan` 时先生成 `plan.md` / `plan.html`，用户回复“执行”后才动项目；
   `full-authority` 只跳过例行批准，破坏性操作仍然确认。
 - **卡住时给选择**：连续失败后不再瞎试，而是给出“行业做法 / 加日志定位 / 重述需求 / 缩小范围”四个方向。
@@ -42,7 +46,10 @@ Programmer Workflow 把这些状态放到对话之外：
 
 | 能力 | 入口 | 产出 |
 |---|---|---|
-| 用户 / 工作区记忆 | `memory`、`boot`、`remember` 命令或对话触发 | `memory/MEMORY.md` + `memory.json` |
+| 用户 / 工作区记忆 | `memory`、`boot`、`remember` 命令或对话触发 | `memory/MEMORY.md` + `memory.json`；`audit/compact` 审核整理 |
+| 自适应专家编排 | DSH/Kimi 设置 `agentOrchestrationMode`；`orchestration` CLI | 工单、同文件锁、结果证据、一次评审与交接摘要 |
+| 工程上下文摘要 | `context init/upsert/check/affected` | `context/INDEX.md` + 架构/功能/集成专题与证据哈希 |
+| 长输入话术提示 | DSH/Kimi 设置 `promptCoachEnabled` | 本地优化方向；用户修改或按原文继续 |
 | Plan / Full authority | 设置页 `workflowMode`、`plan` 命令 | `plan.md` 或 `plan.html` |
 | 卡壳恢复 | 对话触发、`stall` 命令 | 方向选项 + 计数状态 |
 | 调试与日志分诊 | `run`、`triage`、`env check` | `debug-logs/<label>/combined.log`、`TRIAGE.md` |
@@ -79,7 +86,8 @@ Programmer Workflow 把这些状态放到对话之外：
 - **Python**：3.8+。没有 Python 时，Skill 的文本协议仍可阅读，但记忆、调试、文档和原型命令无法运行；
   不要假装命令执行成功。
 - **数据隔离**：每个宿主有独立数据根，不共享记忆，也不会从非 DSH 宿主回退到 `~/.dsh`。
-  旧的共享数据只能用设置页/CLI 做一次性导入，导入后各自独立。
+  宿主隔离前留下的 `~/.workflow-companion` 只能用设置页/CLI 做一次性、显式导入，导入后各自独立。
+  **DSH 记忆（`<DSH_HOME>/programmer-workflow`）不会被 Kimi/CodeBuddy 等宿主发现或导入，也不能用 `--source` 指向该路径绕过**；旧文件原样保留，不会丢失。需要迁移时，在 DSH 内导出并人工审核后，在目标宿主建立独立记忆。
 
 ## 快速开始
 
@@ -102,6 +110,18 @@ dsh plugin --profile web add github:xukirito/programmer-workflow
 安装后重启 `dsh web`（或桌面端）。包内包含 Skill、Host/Client 插件和 `cordis.patch.yml`；
 Host 首次加载时会把内置 Skill 复制到 `<DSH_HOME>/skills/programmer-workflow`（已存在则保留，
 便于 `install.ps1` 的受管更新）。随后出现 **设置 → 程序员工作流**。
+
+如果要在 DSH 图形界面的 **插件 → 添加插件** 里只输入裸包名
+`dsh-plugin-programmer-workflow` 安装，该包必须先在 npm registry 上发布；DSH 会把裸名交给 pnpm
+解析，未发布时返回 404。发布一次后即可这样安装：
+
+```powershell
+npm login
+npm publish --access public
+```
+
+完整步骤见 [docs/Publish-NPM.md](docs/Publish-NPM.md)。未发布前仍可使用上面的 GitHub 地址或本地根目录安装。
+`dsh-programmer-workflow` 是另一个名字，当前包名是 `dsh-plugin-programmer-workflow`。
 
 也可以从本地源码安装（在仓库根目录执行，不是 `dsh-plugin` 子目录）：
 
@@ -156,7 +176,7 @@ python "$env:USERPROFILE\.dsh\skills\programmer-workflow\scripts\companion.py" e
 在 Kimi Code 的聊天输入框（不是 CMD）输入 `/programmer-workflow:settings` 并发送，Agent 会启动并打开
 本地配置页。熟悉终端时，也可以直接使用下方“方式 B2”的 `companion.py settings ... --open` 命令。
 
-**方法 2：双击 VBS（Windows，不消耗模型额度）**
+**方法 2：启动器（Windows / Linux，不消耗模型额度）**
 
 用文件资源管理器打开下列任一位置，双击 `Open-Settings.vbs`：
 
@@ -164,8 +184,12 @@ python "$env:USERPROFILE\.dsh\skills\programmer-workflow\scripts\companion.py" e
 - Kimi 安装副本：`<KIMI_HOME>\plugins\managed\programmer-workflow\Open-Settings.vbs`；
   默认 `<KIMI_HOME>` 为 `%USERPROFILE%\.kimi-code`，自定义安装位置以实际目录为准。
 
-它会直接打开本地配置页；服务尚未启动时会隐藏启动服务。不需要输入命令、不经过模型，也不会显示
-命令行窗口。请保留启动器与插件目录的相对位置，不要单独移动这个文件。
+VBS 会依次尝试 `py -3`、`python`、`python3`，等待服务就绪后直接打开本地配置页；已有服务会复用。
+不需要输入命令、不经过模型，也不会显示命令行窗口。请保留启动器与插件目录的相对位置，不要单独移动文件。
+
+如果 VBS 仍失败，双击同目录的 `Open-Settings.cmd` 查看详细错误。Linux 运行 `./Open-Settings.sh`
+（或 `sh Open-Settings.sh`）；两个脚本会复用已有服务，否则以前台方式启动服务并打开默认浏览器。
+它们只启动现有 Python 设置页，仍需本机安装 Python 3.8+。
 
 Kimi 当前自定义插件详情页可能不渲染主页链接，因此不要依赖该入口。
 
@@ -344,7 +368,7 @@ Kimi 还要求 `kimiMigrationTools` 目录同时含迁移与回滚脚本。本�
 不要只看灰色按钮；`prepared` 不等于 `completed`。
 
 **Kimi / CodeBuddy 会读 DSH 的记忆吗**
-不会。每个宿主的数据根独立；旧共享数据只能一次性导入，不会自动同步。
+不会。每个宿主的数据根独立；DSH 记忆不会被发现、导入或自动同步，手工来源路径也会被拒绝（旧数据保留在原处，不会删除）。宿主隔离前的旧共享根 `~/.workflow-companion` 只能一次性显式导入。确需迁移 DSH 记忆时，在 DSH 内导出并人工审核后，在目标宿主建立独立记忆。
 
 ## 仓库结构
 
@@ -374,7 +398,7 @@ python skills\programmer-workflow\scripts\companion.py settings --help
 python skills\programmer-workflow\scripts\companion.py docs --host dsh --spec docs\spec.json --check
 ```
 
-测试使用临时目录和临时 home，不会写入真实宿主记忆。设置 `WC_NODE` 可以让测试额外检查内联 JS 语法。
+测试使用临时目录和临时 home，不会写入真实宿主记忆。设置 `WC_NODE` 可以让测试额外检查内联 JS 语法；`WC_SKIP_NODE=1`（或 `WC_NODE=none`）显式跳过 Node 检查。Node 低于 `package.json` 的 `engines` 要求时只打印一次警告；沙箱禁止管道子进程时，真实 spawn 用例会输出明确的 `SKIP:` 原因，其余断言继续执行。
 修改 `docs/spec.json` 后重新生成文档，不要手改生成的 HTML：
 
 ```powershell
@@ -385,7 +409,7 @@ Windows 上如果 `pwsh` 不可用，用系统自带的 `powershell`；安装器
 
 ## 版本与发布
 
-- 当前：`v0.1.1` 测试版，**未创建 GitHub Release / Tag**。
+- 当前：`v0.2.0` 测试版，**未创建 GitHub Release / Tag**。
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)。
 - 维护者发布步骤：[docs/GitHub-Publish.md](docs/GitHub-Publish.md)。
 - 发布前至少需要：全部测试通过、迁移在真实数据上验证、README 适配矩阵更新、确认没有个人路径/凭据。

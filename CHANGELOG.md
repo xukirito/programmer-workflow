@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Programmer Workflow. The project is in **v0.1.1 preview** and has **no GitHub
+All notable changes to Programmer Workflow. The project is in **v0.2.0 preview** and has **no GitHub
 Release or tag yet**; entries below describe the source tree, not a published binary.
 
 ## [0.1.1] - 2026-11-07 (preview, source only)
@@ -48,6 +48,10 @@ Release or tag yet**; entries below describe the source tree, not a published bi
 - Windows Chinese window enumeration and UTF-8 streaming were verified; model transcription requires
   an Agent image-reading turn. DSH's direct command cannot itself invoke the model. Linux capture paths
   are implemented but not exercised on a graphical Linux session in this environment.
+
+- The npm package `dsh-plugin-programmer-workflow` is not published yet, so typing that bare name in
+  DSH's **Add plugin** dialog returns 404. Use the GitHub address/local root until
+  `npm publish --access public` is run; after that the name-only GUI flow works.
 - The Kimi quick-settings server depends on a Python executable on PATH and a surviving SessionStart
   hook process; if the port is occupied or the process is recycled, use
   `/programmer-workflow:settings`.
@@ -55,17 +59,49 @@ Release or tag yet**; entries below describe the source tree, not a published bi
   in the profile's `bundles` list; remove the old dependency manually in the profile after backing it up.
 - Migration verification limits from 0.1.0 still apply.
 
-## [Unreleased]
+## [0.2.0] - 2026-11-29 (preview, source only, unpublished)
+
+> 中文更新说明：[docs/Release-Notes-0.2.0.md](docs/Release-Notes-0.2.0.md)
+
+### Fixed
+
+- Review follow-up: UTF-8 subprocess stdin/stdout, DSH child-agent prompt-coach exclusion and short-prompt preflight, explicit host in every worker command, failed-dependency blocking, auditable abandon/reopen, same-file hash-chain review, discoverable stale locks, evidence metadata fast checks and missing-evidence detection.
+- Model defaults are operational: code/docs routes populate tickets, complex work can use escalation, reviewer routes can be verified, and boot exposes orchestration/context policy plus Lead-route warnings. Lead remains the host-selected PM model rather than a falsely claimed automatic Kimi switch.
+- **Orchestration default and complex-request guidance**: `agentOrchestrationMode` defaults to `adaptive` and the “启用 Agent 编排” switch is on by default. `off` is still honored: for complex/separable work the Lead must tell the user it can be enabled, state concrete pros/cons, and wait for the decision instead of enabling it silently or editing `config.json`. `adaptive` discloses the choice in one line before orchestrating; `always` keeps complex work orchestrated without re-asking (simple tasks still stay single-Agent). Boot policy and both settings surfaces now carry the same trade-off text.
+- Project-level installs include both experts; Kimi explicitly declares `agents/`; tests auto-detect Node and restricted shell startup skips cleanly.
+- Kimi's Windows settings launcher now tries `py -3`, `python` and `python3`, waits for the loopback service,
+  and reports startup/browser failures instead of silently exiting. Added `Open-Settings.cmd` and
+  `Open-Settings.sh` foreground launchers with existing-server reuse and visible diagnostics.
+- `orchestration locks --clear` now requires `--run`, clears only owner files/`locks.active` records that belong to that run, refuses while a ticket is active, and never changes run/ticket status; it no longer reuses run-level `abandon`. The original crash (`None` entering `RUN_ID.match`) is a regression test.
+- Worker results must report exactly the ticket `write_files` set: a missing, extra or empty `actual_files` report is rejected, so every write path has base/final hash evidence and a later review catches drift. Old results with subset coverage are refused at review time as well.
+- `abandon` is a no-op when the run has no non-terminal ticket and refuses `delivered`/`ready_for_review` runs instead of erasing a completed delivery. Ticket-level abandon only removes locks whose owner matches the abandoned ticket; a pending ticket sharing a file leaves a live worker's lock, `status.active_locks`, `orchestration locks` and `next_action` consistent.
+- `reopen` is bounded by an independent run `rework_count` (one per reopen). The audit-only `review_round` is no longer used as the budget and is never reset; an exhausted budget blocks the run and refuses further reopen, closing the blocked → reopen → needs_changes → blocked loop.
+- Lead route validation moved to settings save time and runtime boot/status warnings. A bad Lead preference (provider without model, or an unpaired DSH route) no longer fails every `orchestration init`; Worker/Reviewer/escalation routes stay strict. Kimi's meaningless provider field is disabled in both settings surfaces and Kimi Lead uses a `secondary_model` alias.
+- DSH Host integer validation now uses the same per-field min/max ranges as the Python settings page and returns the field name plus allowed range instead of silently clamping (`agentOrchestrationMaxWorkers: 99` is a 400, boundary values save).
+- DSH prompt-coach tests no longer depend on a sandbox-allowed subprocess: the decision runner is injectable for assertions, a spawn capability probe (EPERM-safe) gates only the real-process checks with an explicit `SKIP:` reason, and `tests/run_tests.py` supports `WC_SKIP_NODE=1` / `WC_NODE=none` plus a one-time warning when Node is below `package.json` `engines`.
+- `test_post_body_rules` waits for a bounded, idempotent status readiness probe before POSTing and asserts the oversized body still returns a readable 400; POSTs are never blindly retried.
 
 ### Added
 
+- **Adaptive DSH/Kimi orchestration**: the main Lead dispatches bounded code/document expert tickets,
+  supports configurable native model routes and performs one evidence-gated semantic review. Ordered
+  same-file logical mutexes, all-or-nothing multi-file acquisition and hash checks prevent stale parallel
+  overwrites; final regression/integration checks remain mandatory.
+- **Two execution expert Skills**: `programmer-code-editor` and `programmer-docs-editor`, plus Kimi
+  worker/reviewer agent roles and DSH bundled-skill installation. Other expert roles remain future extensions.
+- **Layered memory and project context**: configurable boot budgets, reviewed `memory audit/compact`,
+  and evidence-hashed architecture/feature/integration topics with a short startup index and incremental updates.
+- **Opt-in long-prompt coaching**: shared deterministic checks, Kimi `UserPromptSubmit` and native DSH
+  `agent/pre-step` integration. The user owns any rewrite; raw prompts are not persisted.
 - Kimi Code configuration surface: `/programmer-workflow:settings` starts
   `companion.py settings --host kimi --workspace . --open`, which serves a token-protected page on
   `127.0.0.1` and reads/writes the host's own `<host-home>/programmer-workflow/config.json`.
-  The Kimi manifest is unchanged (no `settings`, `configFile`, `apps` or `inject` fields) and the page
-  does not load `dsh-plugin/client.js` or React.
+  The Kimi manifest now declares `agents: ./agents/` and the `UserPromptSubmit` prompt-coach hook in
+  addition to `SessionStart`; it still adds no `settings`, `configFile`, `apps` or `inject` fields, and
+  the page does not load `dsh-plugin/client.js` or React.
 - `scripts/lib/config.py`: strict field validation, lock + read + merge + validate + atomic write,
-  host isolation, and reset that only rewrites the current host's config while leaving memory intact.
+  host isolation, host-aware Lead-route validation, and reset that only rewrites the current host's
+  config while leaving memory intact.
 - `scripts/lib/settings.py` plus `templates/settings.{html,css,js}`: grouped settings UI (plugin data,
   workspace paths, memory, workflow/debug, docs/prototype, two-stage migration), explicit host switch,
   unsaved-change feedback, field-level errors, light/dark tokens, responsive layout and keyboard/ARIA
@@ -76,21 +112,44 @@ Release or tag yet**; entries below describe the source tree, not a published bi
 - Managed-plugin CLI resolution: a running `scripts/companion.py` may serve stage 1 only for the host
   that started it; the Kimi managed copy is never reused as DSH/CodeBuddy's CLI.
 - Tests: `tests/test_settings.py` (config round-trips, host isolation, strict validation, token/HTTP
-  rules, static whitelist, body limit, `boot --json`), plus `test_hosts.py`, `test_migration.py` and
-  `test_manifests.py` coverage for managed CLI scope, launchers and the settings surface.
+  rules, static whitelist, body limit, readiness, `boot --json`), plus `test_hosts.py`, `test_migration.py`,
+  `test_orchestration.py` and `test_manifests.py` coverage for managed CLI scope, launchers, lock
+  maintenance, evidence completeness, rework caps, cross-host DSH memory rejection and the settings surface.
 
 ### Changed
 
+- **Host isolation policy is now explicit**: non-DSH hosts do not discover or import DSH memory
+  (`<DSH_HOME>/programmer-workflow`), and a manual `--source` path cannot bypass the rule. The old files
+  remain untouched. README/README.en, the settings/migration notes and the JS/Python guards share the
+  same `hostHome('dsh')`/`DSH_HOME` and `PROGRAMMER_WORKFLOW_LEGACY_HOME` resolution. Only the
+  pre-isolation shared root `~/.workflow-companion` remains a one-time, explicit import. There is no
+  `--allow-cross-host` switch; movement requires export and human review inside DSH.
 - README / README.en compatibility matrices and configuration entry points now describe the Kimi local
-  settings page; `SKILL.md`, `references/hosts.md`, `AGENTS.md` and `docs/spec.json` were regenerated.
+  settings page and the DSH-only Lead/provider semantics; `SKILL.md`, `references/hosts.md`,
+  `references/orchestration.md`, `AGENTS.md` and `docs/spec.json` were regenerated.
 - `docs/Architecture.html` and `docs/Features.html` are regenerated from the updated spec; the generated
   HTML is not edited by hand.
+- Package/CLI version unified to **0.2.0** in `VERSION`, `package.json`, `dsh-plugin/package.json`,
+  `kimi.plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, the Host
+  `VERSION` constant and the Python CLI/config constants. The previous source tree still said `0.1.1`
+  while the installed Kimi managed copy already reported `0.2.0`; this release does not downgrade it.
+  No tag, npm publish or GitHub Release is created here.
 
-### Known limitations (Unreleased)
+### Known limitations (0.2.0)
 
 - The local page was verified with Edge/Chromium against a disposable loopback server at 1440×900,
-  1024×768, 768×1024 and 390×844 in light/dark mode. It has **not** yet been run inside a real Kimi Code
-  session; the managed-plugin path is covered by unit tests and CLI resolution, not by a live Kimi install.
+  1024×768, 768×1024 and 390×844 in light/dark mode. The Kimi managed-plugin path is covered by unit
+  tests and CLI resolution, not by a live Kimi install.
+- **Real Kimi session verification is pending.** `agents` discovery/calls for `code-worker`,
+  `docs-worker` and `reviewer`, Agent frontmatter without `model`, and the `UserPromptSubmit` hook under
+  Chinese input / `按原文继续` / no-raw-prompt-storage were **not** executed in a real Kimi session in this
+  round. The manifest/agent static checks pass, but they do not prove loader discovery. A manual checklist
+  is appended to `docs/Review-Report-2026-11-22-round2.md`; do not claim these as verified.
+- **Real DSH main-session prompt-coach injection is pending.** The decision logic, subagent exclusion and
+  injection shape are covered by `tests/host_plugin_test.mjs` with an injected runner. Where the terminal
+  forbids piped stdio (the DSH sandbox used here returns `spawn EPERM`), the real Python spawn and UTF-8
+  stream checks print `SKIP:` and do not run; they must be re-run from an ordinary terminal to count as
+  real-host evidence. Settings save → `boot` persistence is covered for the DSH and Kimi config files.
 - Copy success feedback is covered by a stubbed clipboard in the CDP run. Headless Edge denied real
   clipboard access, so the manual-copy fallback was exercised; a real browser copy was not verified.
 - Real migration/rollback was not executed against user data; only temporary-directory and contract tests.

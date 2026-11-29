@@ -6,19 +6,29 @@ Review-first working memory, stall recovery, instrumented debugging, offline arc
 design prototypes for coding agents — portable across DeepSeek Harness, Kimi Code, CodeBuddy, Claude Code,
 Cursor and Codex.
 
-[![version](https://img.shields.io/badge/version-0.1.1--preview-orange)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.2.0--preview-orange)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#compatibility)
 
-> **v0.1.1 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
+> **v0.2.0 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
 > Config fields, review contracts and the DSH client bundle may still change. Real-host migration has not
 > been verified by this plugin; see [Compatibility](#compatibility) and [docs/Migration.html](docs/Migration.html).
 
 ## What it does
 
 - **Approval-gated memory** — inferred habits stay `proposed` until you approve them; only `active`
-  entries are injected at session start.
+  entries are injected at session start. DSH/Kimi boot has a character budget and reviewed compaction.
+- **Adaptive expert orchestration** — the default is `adaptive` (the "Enable agent orchestration" switch is on):
+  simple tasks stay direct; complex separable work uses the main Lead plus code/document experts with fresh minimal
+  contexts, one semantic review and bounded escalation. Worker/reviewer routes are configurable. In `off`, complex
+  requests only trigger a suggestion with pros/cons — never a silent enable. `always` keeps complex work orchestrated
+  without the per-task worth-it decision (simple tasks still stay direct).
+- **Same-file write mutex** — workers modifying one file enter an ordered queue, acquire ownership and re-read the
+  latest hash before editing; regression and integration checks protect earlier behavior.
+- **Incremental project context** — architecture, feature, hardware, protocol, SDK and API summaries carry evidence
+  hashes. Boot reads only the short index; verified changes update only affected topics.
+- **Opt-in prompt coaching** — local checks suggest missing request elements; the user rewrites or continues without storing or automatically rewriting the prompt.
 - **Plan / full-authority workflow** — `plan` writes `plan.md` / `plan.html` and waits for your approval;
   `full-authority` skips routine approvals but still confirms destructive operations. This is plugin policy,
   never a replacement for the host's own permissions.
@@ -57,6 +67,10 @@ Notes:
   contract; check the DSH plugin page for a sync error and reinstall the local bundle.
 - The DSH desktop app currently ships Windows installers; `install.sh` covers skill installs on macOS/Linux.
 - Each host has its own data root. There is no shared cross-host memory and no non-DSH fallback to `.dsh`.
+  DSH memory (`<DSH_HOME>/programmer-workflow`) is never discovered or imported by Kimi/CodeBuddy, and a
+  manual `--source` path cannot bypass that rule; the old files are left untouched. The pre-isolation
+  shared root `~/.workflow-companion` remains a one-time, explicit import only. To move DSH data, export
+  it inside DSH, review it, and then create independent memory in the target host.
 
 ## Quick start
 
@@ -72,6 +86,17 @@ Or install the local root (`dsh plugin --profile web add .`). The package contai
 and Host/Client halves; Host startup copies the bundled Skill to `<DSH_HOME>/skills/programmer-workflow`
 when it is absent. **Settings → Programmer Workflow** should appear after a restart/refresh. If an old
 `@local/programmer-workflow` bundle is still installed, remove it first.
+
+To install by typing only `dsh-plugin-programmer-workflow` in the GUI's **Plugins → Add plugin** field,
+the package must be published to npm first (the GUI passes a bare name to pnpm). Publish once with:
+
+```powershell
+npm login
+npm publish --access public
+```
+
+See [docs/Publish-NPM.md](docs/Publish-NPM.md). Before publishing, use the GitHub URL or local path.
+`dsh-programmer-workflow` is a different name; the package is `dsh-plugin-programmer-workflow`.
 
 `install.ps1` remains available for the managed `AGENTS.md` bootstrap or offline installs:
 
@@ -117,8 +142,11 @@ There are two configuration entries:
 2. On Windows, double-click `Open-Settings.vbs` without a model turn or command entry. Use either
    `<repository-root>\Open-Settings.vbs` or the installed copy at
    `<KIMI_HOME>\plugins\managed\programmer-workflow\Open-Settings.vbs` (`%USERPROFILE%\.kimi-code` by default).
+   It tries `py -3`, `python` and `python3`, waits for the service, and reuses an existing instance.
 
-The launcher opens the local page and starts the hidden service when needed. Keep it next to the plugin files.
+If the VBS launcher fails, run `Open-Settings.cmd` in the same directory to see the detailed error. On Linux,
+run `./Open-Settings.sh` (or `sh Open-Settings.sh`). Both scripts reuse a running service or start it in the
+foreground and open the default browser. Keep the launchers next to the plugin files; Python 3.8+ is still required.
 Kimi may not render homepage links for custom plugins, so do not rely on that entry.
 If a local install fails with `EPERM ... symlink`, remove stale `.tmp-tests/pwf-host-*` test directories and
 their Windows junctions before adding the repository again; `.gitignore` does not exclude files from Kimi's copy.
@@ -227,7 +255,7 @@ Tests use temporary homes; they never write into real host memory. Regenerate ge
 
 ## Version and release
 
-- Current: `v0.1.1` preview; **no GitHub Release or tag yet**.
+- Current: `v0.2.0` preview; **no GitHub Release or tag yet**.
 - Changelog: [CHANGELOG.md](CHANGELOG.md).
 - Before a release: all tests green, real-data migration verified, compatibility matrix updated, no personal
   paths or credentials in the tree.

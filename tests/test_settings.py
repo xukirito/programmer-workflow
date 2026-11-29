@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -77,6 +78,26 @@ class SettingsTestBase(unittest.TestCase):
             daemon=True,
         )
         self.thread.start()
+        self.wait_ready()
+
+    def wait_ready(self, timeout: float = 10.0) -> None:
+        """Bounded readiness check against an idempotent GET.
+
+        Only the read-only status endpoint is polled; a POST with side effects is
+        never retried. This removes the startup race without hiding real errors.
+        """
+        deadline = time.monotonic() + timeout
+        last_error = "no response"
+        while time.monotonic() < deadline:
+            try:
+                status, payload, _ = self.request("GET", "/api/status?host=kimi")
+                if status == 200 and payload.get("host") == "kimi":
+                    return
+                last_error = f"status={status} payload={payload.get('error')}"
+            except (OSError, http.client.HTTPException) as error:
+                last_error = f"{type(error).__name__}: {error}"
+            time.sleep(0.02)
+        raise AssertionError(f"settings server did not become ready: {last_error}")
 
     def request(
         self,
@@ -128,6 +149,11 @@ class ConfigTests(SettingsTestBase):
         self.assertEqual(cfg["balanceRefreshSeconds"], 60)
         self.assertEqual(cfg["workflowMode"], "plan")
         self.assertEqual(cfg["planFormat"], "md")
+        self.assertEqual(cfg["agentOrchestrationMode"], "adaptive")
+        self.assertEqual(cfg["agentOrchestrationRoles"]["code"]["skill"], "programmer-code-editor")
+        self.assertEqual(cfg["agentOrchestrationRoles"]["docs"]["skill"], "programmer-docs-editor")
+        self.assertFalse(cfg["promptCoachEnabled"])
+        self.assertTrue(cfg["projectContextEnabled"])
 
     def test_partial_save_merges_and_cli_reads_it(self) -> None:
         configlib.save("kimi", {"workflowMode": "full-authority", "planFormat": "html"})
@@ -135,6 +161,19 @@ class ConfigTests(SettingsTestBase):
         effective = load_plugin_config(self.workspace)
         self.assertEqual(effective["workflowMode"], "full-authority")
         self.assertEqual(effective["planFormat"], "html")
+
+        configlib.save("kimi", {
+            "agentOrchestrationMode": "always",
+            "agentOrchestrationRoles": {"code": {"provider": "p", "model": "m", "effort": "low", "skill": "programmer-code-editor"}},
+            "memoryBootCharBudget": 4500,
+            "promptCoachEnabled": True,
+        })
+        cfg = configlib.read("kimi")
+        self.assertEqual(cfg["agentOrchestrationMode"], "always")
+        self.assertEqual(cfg["agentOrchestrationRoles"]["code"]["model"], "m")
+        self.assertEqual(cfg["agentOrchestrationRoles"]["docs"]["skill"], "programmer-docs-editor")
+        self.assertEqual(load_plugin_config(self.workspace)["memoryBootCharBudget"], 4500)
+        self.assertTrue(load_plugin_config(self.workspace)["promptCoachEnabled"])
 
         configlib.save("kimi", {"docsDir": "out/docs"})
         cfg = configlib.read("kimi")
@@ -167,6 +206,12 @@ class ConfigTests(SettingsTestBase):
             ({"retentionDays": 366}, "retentionDays"),
             ({"workflowMode": "auto"}, "workflowMode"),
             ({"planFormat": "pdf"}, "planFormat"),
+            ({"agentOrchestrationMode": "auto"}, "agentOrchestrationMode"),
+            ({"agentOrchestrationMaxWorkers": 9}, "agentOrchestrationMaxWorkers"),
+            ({"memoryBootCharBudget": 100}, "memoryBootCharBudget"),
+            ({"promptCoachCharThreshold": 10}, "promptCoachCharThreshold"),
+            ({"agentOrchestrationRoles": {"unknown": {}}}, "agentOrchestrationRoles"),
+            ({"agentOrchestrationRoles": {"lead": {"provider": "p", "model": "", "effort": "", "skill": ""}}}, "agentOrchestrationRoles.lead.provider"),
             ({"language": ""}, "language"),
             ({"language": "x" * 21}, "language"),
             ({"migrationTarget": "relative\\target"}, "migrationTarget"),
@@ -196,6 +241,97 @@ class ConfigTests(SettingsTestBase):
         self.assertEqual(cfg["kimiMigrationTarget"], "D:\\AgentData\\Kimi")
         self.assertEqual(cfg["pluginMigrationTargetRoot"], "")
         self.assertEqual(cfg["runtimeMigrationTargetRoot"], "E:\\Target Root")
+
+    def test_lead_route_save_validation_is_host_aware(self) -> None:
+        dsh_config = configlib.config_path("dsh")
+        with self.assertRaises(configlib.ConfigValidationError) as caught:
+            configlib.save("dsh", {
+                "agentOrchestrationRoles": {
+                    "lead": {"provider": "", "model": "lead-model", "effort": "", "skill": ""},
+                },
+            })
+        self.assertIn("agentOrchestrationRoles.lead.model", caught.exception.errors)
+        self.assertFalse(dsh_config.exists(), "a rejected save must not create config.json")
+        # Kimi selects a secondary_model alias only; model without provider is valid.
+        configlib.save("kimi", {
+            "agentOrchestrationRoles": {
+                "lead": {"provider": "", "model": "lead-alias", "effort": "", "skill": ""},
+            },
+        })
+        self.assertEqual(configlib.read("kimi")["agentOrchestrationRoles"]["lead"]["model"], "lead-alias")
+        # A paired DSH Lead preference saves and is snapshotted as a preference.
+        configlib.save("dsh", {
+            "agentOrchestrationRoles": {
+                "lead": {"provider": "pref-provider", "model": "lead-model", "effort": "high", "skill": ""},
+            },
+        })
+        self.assertEqual(
+            configlib.read("dsh")["agentOrchestrationRoles"]["lead"]["provider"], "pref-provider"
+        )
+
+    def test_integer_boundaries_are_savable(self) -> None:
+        cases = [
+            ("agentOrchestrationMaxWorkers", 1),
+            ("agentOrchestrationMaxWorkers", 8),
+            ("agentOrchestrationMaxReworkRounds", 0),
+            ("agentOrchestrationMaxReworkRounds", 3),
+            ("memoryBootCharBudget", 500),
+            ("memoryBootCharBudget", 50000),
+            ("promptCoachCharThreshold", 100),
+            ("promptCoachCharThreshold", 50000),
+            ("satisfactionThreshold", 1),
+            ("satisfactionThreshold", 10),
+        ]
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                configlib.save("kimi", {key: value})
+                self.assertEqual(configlib.read("kimi")[key], value)
+                self.assertEqual(load_plugin_config(self.workspace)[key], value)
+
+    def test_dsh_save_is_read_by_boot_cli(self) -> None:
+        configlib.save("dsh", {
+            "workflowMode": "full-authority",
+            "planFormat": "html",
+            "agentOrchestrationMaxWorkers": 8,
+            "agentOrchestrationRoles": {
+                "lead": {"provider": "pref-provider", "model": "lead-model", "effort": "", "skill": ""},
+            },
+        })
+        output = subprocess.run(
+            [
+                sys.executable, str(SCRIPTS / "companion.py"), "boot",
+                "--host", "dsh", "--workspace", str(self.workspace), "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60, env=dict(os.environ),
+        )
+        self.assertEqual(output.returncode, 0, output.stderr)
+        boot = json.loads(output.stdout)
+        self.assertEqual(boot["host"], "dsh")
+        self.assertEqual(boot["workflow"]["mode"], "full-authority")
+        self.assertEqual(boot["workflow"]["planFormat"], "html")
+        self.assertEqual(boot["orchestration"]["maxWorkers"], 8)
+        self.assertTrue(boot["orchestration"]["leadUsesHostModel"])
+        self.assertEqual(boot["orchestration"]["warnings"], [])
+        # A config edited outside the strict settings surface must still warn,
+        # not crash boot or block orchestration initialization.
+        document = json.loads(configlib.config_path("dsh").read_text(encoding="utf-8"))
+        document["agentOrchestrationRoles"]["lead"]["provider"] = ""
+        configlib.config_path("dsh").write_text(json.dumps(document), encoding="utf-8")
+        output = subprocess.run(
+            [
+                sys.executable, str(SCRIPTS / "companion.py"), "boot",
+                "--host", "dsh", "--workspace", str(self.workspace), "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60, env=dict(os.environ),
+        )
+        self.assertEqual(output.returncode, 0, output.stderr)
+        boot = json.loads(output.stdout)
+        self.assertEqual(
+            boot["orchestration"]["warnings"],
+            ["role lead: DSH provider/model must be paired"],
+        )
 
     def test_unknown_fields_from_a_newer_surface_are_preserved(self) -> None:
         path = configlib.config_path("kimi")
@@ -357,6 +493,9 @@ class ServerTests(SettingsTestBase):
         )
         self.assertEqual(status, 400)
         self.assertEqual(payload["ok"], False)
+        self.assertIn("请求体过大", payload["error"], "an oversized body must still return a readable 400")
+        # The settings file must be untouched by the rejected request.
+        self.assertEqual(configlib.config_path("kimi").exists(), False)
 
     def test_config_save_errors_keep_file_and_boot_reads_saved_values(self) -> None:
         self.start_server()
@@ -392,6 +531,29 @@ class ServerTests(SettingsTestBase):
         boot = json.loads(output.stdout)
         self.assertEqual(boot["workflow"]["mode"], "full-authority")
         self.assertEqual(boot["workflow"]["planFormat"], "html")
+
+    def test_legacy_import_rejects_a_manual_dsh_source(self) -> None:
+        self.start_server()
+        dsh_root = Path(os.environ["DSH_HOME"]) / "programmer-workflow" / "memory"
+        dsh_root.mkdir(parents=True, exist_ok=True)
+        (dsh_root / "memory.json").write_text(
+            json.dumps({"schema": 1, "scope": "user", "entries": [{"id": "dsh-only", "status": "active"}]}),
+            encoding="utf-8",
+        )
+        status, payload, _ = self.request(
+            "POST", "/api/migration/legacy-import?host=kimi",
+            body={"host": "kimi", "source": str(dsh_root.parent)},
+        )
+        self.assertEqual(status, 400, payload)
+        self.assertIn("旧共享记忆", payload["error"])
+        self.assertFalse((hosts.memory_root("kimi") / "memory.json").exists())
+        self.assertFalse((hosts.plugin_root("kimi") / "legacy-import.json").exists())
+        status, state, _ = self.request("GET", "/api/status?host=kimi")
+        self.assertEqual(status, 200)
+        candidates = state["migration"]["legacy"]["candidates"]
+        self.assertTrue(candidates)
+        self.assertTrue(all(".dsh" not in candidate.replace("\\", "/") for candidate in candidates))
+        self.assertIsNone(state["migration"]["legacy"]["source"])
 
     def test_state_includes_required_paths_and_hosts(self) -> None:
         self.start_server()

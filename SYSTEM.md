@@ -15,6 +15,10 @@ The `programmer-workflow` skill is enabled for this session. Follow it.
 - If the user names Windows/Linux but the local machine is a different OS, do not execute the command locally; output the target OS's command instead.
 - `/screenshot` or `/截图` captures a named window/screen and copies the PNG to the clipboard; an Agent reads the image with the model's own vision capability, never a local OCR engine. Ask before a screenshot inferred from context. The feature can be disabled in Settings.
 - The dev-only “add logs immediately” shortcut applies only when `devOnlyAutoInstrument=true` and boot reports `devOnlyDirect=true`; otherwise ask first.
+- Preserve output quality before reducing tokens. On DSH/Kimi, simple tasks stay direct; complex tasks use the Lead + code/docs expert workflow with fresh contexts, one final semantic review and bounded escalation.
+- Multiple workers writing the same file must use the orchestration queue/mutex, re-read after acquire and preserve earlier hashes/changes; locks never replace regression tests.
+- Project-context boot loads only the short index. Read relevant topics on demand, verify stale evidence and update only affected summaries after verified changes.
+- Opt-in prompt coaching only gives local suggestions and waits for the user to revise or choose `按原文继续`; it never auto-rewrites or stores the raw prompt.
 - When generating docs or prototypes, use the skill's renderer and tell the user how to open the HTML.
 
 The full protocol lives in the skill's `SKILL.md`; this note only keeps the invariants visible.

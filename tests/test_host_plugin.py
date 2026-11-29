@@ -13,7 +13,8 @@ class HostPluginTests(unittest.TestCase):
     def test_per_host_config_and_strict_rejection(self) -> None:
         proc = subprocess.run(
             [os.environ["WC_NODE"], str(ROOT / "tests" / "host_plugin_test.mjs")],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=60,
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
@@ -21,7 +22,8 @@ class HostPluginTests(unittest.TestCase):
     def test_client_bundle_registers_through_module_loader(self) -> None:
         proc = subprocess.run(
             [os.environ["WC_NODE"], str(ROOT / "tests" / "client_plugin_test.mjs")],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=60,
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 

@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ENTRY_ID = 'programmer-workflow'
-const VERSION = '0.1.1'
+const VERSION = '0.2.0'
 // Public defaults are empty: the settings page asks the user for a target.
 // A machine-specific default must never ship, or a fresh install points at
 // a drive/path that only the original author has.
@@ -24,6 +24,28 @@ const DEFAULT_KIMI_TARGET = ''
 // KIMI_MIGRATION_TOOLS always wins.
 const KIMI_TOOLS = ''
 const BUNDLED_TOOLS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dsh-migration-tools')
+const ORCHESTRATION_MODES = ['off', 'adaptive', 'always']
+const ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
+
+function defaultRoles() {
+  const roles = Object.fromEntries(ROLE_NAMES.map((name) => [name, { provider: '', model: '', effort: '', skill: '' }]))
+  roles.code.skill = 'programmer-code-editor'
+  roles.docs.skill = 'programmer-docs-editor'
+  return roles
+}
+
+function normalizeRoles(value) {
+  const source = value && typeof value === 'object' ? value : {}
+  const roles = defaultRoles()
+  for (const name of ROLE_NAMES) {
+    const candidate = source[name]
+    if (!candidate || typeof candidate !== 'object') continue
+    for (const field of ['provider', 'model', 'effort', 'skill']) {
+      roles[name][field] = String(candidate[field] || '').trim().slice(0, 200)
+    }
+  }
+  return roles
+}
 
 const DEFAULT_CONFIG = {
   workspaceDataDir: '.programmer-workflow',
@@ -51,6 +73,17 @@ const DEFAULT_CONFIG = {
   balanceRefreshSeconds: 60,
   pluginMigrationTargetRoot: '',
   runtimeMigrationTargetRoot: '',
+  agentOrchestrationMode: 'adaptive',
+  agentOrchestrationRoles: defaultRoles(),
+  agentOrchestrationMaxWorkers: 3,
+  agentOrchestrationMaxReworkRounds: 1,
+  memoryBootCharBudget: 6000,
+  projectContextEnabled: true,
+  projectContextAutoUpdate: true,
+  projectContextBootCharBudget: 2500,
+  promptCoachEnabled: false,
+  promptCoachCharThreshold: 1000,
+  promptCoachMode: 'advise',
 }
 
 const WORKFLOW_MODES = [
@@ -64,8 +97,26 @@ const BOOL_FIELDS = [
   'userMemoryEnabled', 'workspaceMemoryEnabled',
   'devOnlyAutoInstrument', 'docsEnabled', 'prototypeEnabled', 'promptMigration',
   'migrationActionEnabled', 'screenshotEnabled', 'balanceDisplay',
+  'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled',
 ]
-const INT_FIELDS = ['satisfactionThreshold', 'bugfixThreshold', 'retentionDays', 'balanceRefreshSeconds']
+const INT_FIELDS = [
+  'satisfactionThreshold', 'bugfixThreshold', 'retentionDays', 'balanceRefreshSeconds',
+  'agentOrchestrationMaxWorkers', 'agentOrchestrationMaxReworkRounds',
+  'memoryBootCharBudget', 'projectContextBootCharBudget', 'promptCoachCharThreshold',
+]
+// Same per-field ranges as skills/programmer-workflow/scripts/lib/config.py
+// (INT_LIMITS). Saving out of range must be a field error, not a silent clamp.
+const INT_LIMITS = {
+  satisfactionThreshold: [1, 10],
+  bugfixThreshold: [1, 10],
+  retentionDays: [1, 365],
+  balanceRefreshSeconds: [15, 600],
+  agentOrchestrationMaxWorkers: [1, 8],
+  agentOrchestrationMaxReworkRounds: [0, 3],
+  memoryBootCharBudget: [500, 50000],
+  projectContextBootCharBudget: [200, 20000],
+  promptCoachCharThreshold: [100, 50000],
+}
 
 const HOSTS = {
   dsh: { id: 'dsh', label: 'DeepSeek Harness', dataDir: '.dsh', env: 'DSH_HOME', home: '~/.dsh', pluginMigration: true, runtimeMigration: true, runtimeAdapter: 'dsh' },
@@ -115,6 +166,32 @@ function hostHome(host = 'dsh') {
   const override = spec.env ? process.env[spec.env] : ''
   if (override) return path.resolve(override)
   return path.join(os.homedir(), spec.home.replace(/^~[\\/]?/, ''))
+}
+
+/**
+ * The pre-isolation shared root. `PROGRAMMER_WORKFLOW_LEGACY_HOME` is the same
+ * test/maintenance override the Python CLI uses.
+ */
+function legacyHome() {
+  const override = process.env.PROGRAMMER_WORKFLOW_LEGACY_HOME
+  return override ? path.resolve(override) : os.homedir()
+}
+
+/**
+ * Roots that belong to DSH memory. A non-DSH host must never import from them:
+ * hosts are isolated, and a manual source path must not bypass that rule.
+ * DSH_HOME is honored (hostHome), so a relocated DSH data root is still guarded.
+ */
+function dshMemoryRoots() {
+  const roots = [hostHome('dsh')]
+  roots.push(path.join(legacyHome(), '.dsh'))
+  return roots
+}
+
+function isInsideDshMemory(source) {
+  if (!source) return false
+  const resolvedSource = realPath(source)
+  return dshMemoryRoots().some((root) => pathInside(source, root) || pathInside(resolvedSource, realPath(root)))
 }
 
 function root(host = 'dsh') {
@@ -182,6 +259,14 @@ function normalizeConfig(input) {
   config.bugfixThreshold = clampInt(source.bugfixThreshold, 2, 1, 10)
   config.retentionDays = clampInt(source.retentionDays, 30, 1, 365)
   config.balanceRefreshSeconds = clampInt(source.balanceRefreshSeconds, 60, 15, 600)
+  config.agentOrchestrationMaxWorkers = clampInt(source.agentOrchestrationMaxWorkers, 3, 1, 8)
+  config.agentOrchestrationMaxReworkRounds = clampInt(source.agentOrchestrationMaxReworkRounds, 1, 0, 3)
+  config.memoryBootCharBudget = clampInt(source.memoryBootCharBudget, 6000, 500, 50000)
+  config.projectContextBootCharBudget = clampInt(source.projectContextBootCharBudget, 2500, 200, 20000)
+  config.promptCoachCharThreshold = clampInt(source.promptCoachCharThreshold, 1000, 100, 50000)
+  config.agentOrchestrationMode = ORCHESTRATION_MODES.includes(source.agentOrchestrationMode) ? source.agentOrchestrationMode : 'adaptive'
+  config.agentOrchestrationRoles = normalizeRoles(source.agentOrchestrationRoles)
+  config.promptCoachMode = 'advise'
   config.language = String(source.language || 'zh-CN').slice(0, 20)
   config.planFormat = source.planFormat === 'html' ? 'html' : 'md'
   config.workflowMode = WORKFLOW_MODE_IDS.includes(source.workflowMode) ? source.workflowMode : 'plan'
@@ -199,7 +284,7 @@ function safeOptionalRoot(value) {
   return parseMigrationTarget(text) || ''
 }
 
-function validateConfigInput(source) {
+function validateConfigInput(source, host = 'dsh') {
   const errors = []
   const input = source && typeof source === 'object' ? source : {}
   for (const key of PATH_FIELDS) {
@@ -213,13 +298,57 @@ function validateConfigInput(source) {
   for (const key of INT_FIELDS) {
     if (input[key] === undefined) continue
     const number = Number(input[key])
-    if (!Number.isFinite(number) || !Number.isInteger(number)) errors.push(`${key} 必须是整数`)
+    const [low, high] = INT_LIMITS[key]
+    if (!Number.isFinite(number) || !Number.isInteger(number)) {
+      errors.push(`${key} 必须是 ${low}–${high} 的整数`)
+    } else if (number < low || number > high) {
+      errors.push(`${key} 必须在 ${low}–${high} 之间`)
+    }
   }
   if (input.workflowMode !== undefined && !WORKFLOW_MODE_IDS.includes(input.workflowMode)) {
     errors.push(`workflowMode 必须是 ${WORKFLOW_MODE_IDS.join(' / ')}`)
   }
   if (input.planFormat !== undefined && input.planFormat !== 'md' && input.planFormat !== 'html') {
     errors.push('planFormat 必须是 md 或 html')
+  }
+  if (input.agentOrchestrationMode !== undefined && !ORCHESTRATION_MODES.includes(input.agentOrchestrationMode)) {
+    errors.push('agentOrchestrationMode 必须是 off / adaptive / always')
+  }
+  if (input.promptCoachMode !== undefined && input.promptCoachMode !== 'advise') {
+    errors.push('promptCoachMode 当前只支持 advise')
+  }
+  if (input.agentOrchestrationRoles !== undefined) {
+    const roles = input.agentOrchestrationRoles
+    if (!roles || typeof roles !== 'object' || Array.isArray(roles)) errors.push('agentOrchestrationRoles 必须是对象')
+    else {
+      for (const name of Object.keys(roles)) if (!ROLE_NAMES.includes(name)) errors.push(`未知专家角色：${name}`)
+      for (const name of ROLE_NAMES) {
+        const route = roles[name]
+        if (!route || typeof route !== 'object' || Array.isArray(route)) {
+          errors.push(`agentOrchestrationRoles.${name} 必须是对象`)
+          continue
+        }
+        for (const field of ['provider', 'model', 'effort', 'skill']) {
+          if (typeof route[field] !== 'string' || route[field].length > 200 || /[\x00-\x1f\x7f]/.test(route[field])) {
+            errors.push(`agentOrchestrationRoles.${name}.${field} 必须是不超过 200 字符的字符串`)
+          }
+        }
+      }
+      // The Lead route is a host-selection preference, not a dispatch route:
+      // reject values that cannot describe a model here so every
+      // `orchestration init` does not fail later.
+      const lead = roles.lead
+      if (lead && typeof lead === 'object' && !Array.isArray(lead)) {
+        const provider = String(lead.provider || '').trim()
+        const model = String(lead.model || '').trim()
+        if (provider && !model) {
+          errors.push('agentOrchestrationRoles.lead.provider: lead 填了 provider 时必须同时填 model')
+        }
+        if (normalizeHost(host) === 'dsh' && model && !provider) {
+          errors.push('agentOrchestrationRoles.lead.model: DSH 下 lead 的 provider 与 model 必须成对填写，或留空使用宿主当前主模型')
+        }
+      }
+    }
   }
   for (const key of ['migrationTarget', 'kimiMigrationTarget', 'kimiMigrationTools']) {
     if (input[key] === undefined || input[key] === '') continue
@@ -412,8 +541,7 @@ function pluginDataForHost(host) {
     globalOverride: envPath('PROGRAMMER_WORKFLOW_GLOBAL'),
     memoryOverride: envPath('PROGRAMMER_WORKFLOW_HOME'),
   }
-  const legacyCandidates = [path.join(os.homedir(), '.workflow-companion')]
-  if (id !== 'dsh') legacyCandidates.push(path.join(os.homedir(), '.dsh', 'programmer-workflow'))
+  const legacyCandidates = [path.join(legacyHome(), '.workflow-companion')]
   const legacyPaths = legacyCandidates.filter((candidate) => fs.existsSync(candidate))
   const legacyMemory = legacyPaths
     .map((candidate) => path.join(candidate, 'memory.json'))
@@ -915,6 +1043,11 @@ function legacyImportPlugin(input) {
   const sourceRoot = input.source || (data.legacy && data.legacy.present && data.legacy.present
     .find((candidate) => fs.existsSync(path.join(candidate, 'memory.json')) || fs.existsSync(path.join(candidate, 'memory', 'memory.json')))) || ''
   if (!sourceRoot) throw new Error('没有找到旧版/共享 memory 源')
+  if (host !== 'dsh' && isInsideDshMemory(sourceRoot)) {
+    throw new Error(
+      '已禁止跨宿主导入 DSH 记忆：DSH 记忆只属于 DSH。请在 DSH 内导出并人工审核，或在目标宿主建立独立记忆。'
+    )
+  }
   const sourceMemory = path.join(sourceRoot, 'memory.json')
   const nestedMemory = path.join(sourceRoot, 'memory', 'memory.json')
   const sourceMemDir = fs.existsSync(sourceMemory) ? sourceRoot : (fs.existsSync(nestedMemory) ? path.join(sourceRoot, 'memory') : '')
@@ -1360,20 +1493,24 @@ async function getBalancePayload(ctx, force = false) {
   }
 }
 
-function runCompanion(cli, args, timeoutMs = 120_000) {
+function runCompanion(cli, args, timeoutMs = 120_000, input = null, cwd = process.cwd()) {
   return new Promise((resolve) => {
     const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
     let child
     try {
       child = spawn(python, [cli, ...args], {
-        cwd: process.cwd(),
-        env: process.env,
+        cwd,
+        env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       })
     } catch (error) {
       resolve({ code: -1, stdout: '', stderr: String(error && error.message ? error.message : error) })
       return
+    }
+    if (input !== null) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(String(input))
     }
     let stdout = ''
     let stderr = ''
@@ -1434,15 +1571,88 @@ async function screenshotCommand(invocation) {
 }
 
 function ensureBundledSkill() {
-  const source = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'programmer-workflow')
-  const target = path.join(hostHome('dsh'), 'skills', 'programmer-workflow')
-  if (!fs.existsSync(path.join(source, 'SKILL.md'))) return { copied: false, reason: 'bundled skill missing' }
-  if (fs.existsSync(path.join(target, 'SKILL.md'))) return { copied: false, reason: 'already installed' }
+  const names = ['programmer-workflow', 'programmer-code-editor', 'programmer-docs-editor']
+  const results = []
+  for (const name of names) {
+    const source = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', name)
+    const target = path.join(hostHome('dsh'), 'skills', name)
+    if (!fs.existsSync(path.join(source, 'SKILL.md'))) {
+      results.push({ name, copied: false, reason: 'bundled skill missing' })
+      continue
+    }
+    if (fs.existsSync(path.join(target, 'SKILL.md'))) {
+      results.push({ name, copied: false, reason: 'already installed' })
+      continue
+    }
+    try {
+      copyDir(source, target)
+      results.push({ name, copied: true, target })
+    } catch (error) {
+      results.push({ name, copied: false, reason: String(error && error.message ? error.message : error) })
+    }
+  }
+  return results
+}
+
+function userPromptText(messages) {
+  return (messages || [])
+    .filter((message) => message && message.role === 'user' && message.source && message.source.kind === 'user')
+    .flatMap((message) => Array.isArray(message.content) ? message.content : [])
+    .filter((block) => block && block.type === 'text')
+    .map((block) => block.text)
+    .join('\n')
+}
+
+let promptCoachWarningShown = false
+function warnPromptCoachOnce(error) {
+  if (promptCoachWarningShown) return
+  promptCoachWarningShown = true
+  console.warn('[programmer-workflow] prompt coach failed open:', error)
+}
+
+async function promptCoachPreStep(ctx, payload, next, run = runCompanion) {
+  let delegated = false
   try {
-    copyDir(source, target)
-    return { copied: true, target }
+    const config = readConfig('dsh')
+    if (!config.promptCoachEnabled || !payload.messages || payload.messages.length === 0) return next()
+    const header = payload.agent && payload.agent.session && payload.agent.session.header
+    if (!header || header.origin === 'subagent' || Number(header.delegationDepth || 0) > 0) return next()
+    const prompt = userPromptText(payload.messages)
+    if (!prompt || prompt.length < config.promptCoachCharThreshold || prompt.includes('按原文继续')) return next()
+    const cli = companionForHost('dsh')
+    if (!cli) return next()
+    let workspace = process.cwd()
+    const workingDirectory = ctx.get('workingDirectory')
+    if (workingDirectory && payload.agent && typeof workingDirectory.ensure === 'function') {
+      workspace = await workingDirectory.ensure(payload.agent, payload.signal)
+    }
+    const result = await run(
+      cli,
+      ['prompt-coach', '--host', 'dsh', '--workspace', workspace],
+      8000,
+      JSON.stringify({ prompt }),
+      workspace,
+    )
+    if (result.code !== 0) {
+      warnPromptCoachOnce(result.stderr || `prompt-coach exited ${result.code}`)
+      return next()
+    }
+    const checked = JSON.parse(result.stdout || '{}')
+    if (!checked.additional_context) return next()
+    delegated = true
+    const downstream = await next()
+    if (!downstream || downstream.kind !== 'enter') return downstream
+    const context = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: [{ type: 'text', text: checked.additional_context }],
+      source: { kind: 'programmer-workflow-prompt-coach', form: 'notice', summary: 'Long-prompt suggestions' },
+    }
+    return { ...downstream, messages: [...downstream.messages, context] }
   } catch (error) {
-    return { copied: false, reason: String(error && error.message ? error.message : error) }
+    if (delegated) throw error
+    warnPromptCoachOnce(error)
+    return next()
   }
 }
 
@@ -1452,6 +1662,10 @@ export function apply(ctx) {
     ensureBundledSkill()
   } catch (error) {
     console.error('[programmer-workflow] cannot prepare global data root/skill:', error)
+  }
+
+  if (typeof ctx.on === 'function') {
+    ctx.on('agent/pre-step', (payload, next) => promptCoachPreStep(ctx, payload, next))
   }
 
   ctx.inject(['commands'], (child) => {
@@ -1505,7 +1719,7 @@ export function apply(ctx) {
           const targetHost = requestHost(req, body.host)
           if (body.reset !== true) {
             const merged = { ...readConfig(targetHost), ...body }
-            const errors = validateConfigInput(merged)
+            const errors = validateConfigInput(merged, targetHost)
             if (errors.length) return sendJson(res, 400, { ok: false, error: errors.join('；'), fields: errors })
             const config = writeConfig(merged, targetHost)
             return sendJson(res, 200, { ok: true, host: targetHost, config, status: statusPayload(targetHost) })
@@ -1568,4 +1782,4 @@ export function apply(ctx) {
   })
 }
 
-export { ENTRY_ID, DEFAULT_CONFIG, VERSION, runCompanion }
+export { ENTRY_ID, DEFAULT_CONFIG, VERSION, promptCoachPreStep, runCompanion }

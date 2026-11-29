@@ -36,6 +36,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(data["name"], "programmer-workflow")
         self.assertEqual(data["sessionStart"]["skill"], "programmer-workflow")
         self.assertTrue((ROOT / data["skills"]).exists())
+        self.assertEqual(data["agents"], "./agents/")
+        self.assertTrue((ROOT / data["agents"]).is_dir())
         self.assertTrue((ROOT / data["systemPromptPath"]).exists())
         self.assertTrue((ROOT / data["commands"]).exists())
         self.assertLessEqual(len((ROOT / "SYSTEM.md").read_text(encoding="utf-8").encode("utf-8")), 32 * 1024)
@@ -63,6 +65,12 @@ class ManifestTests(unittest.TestCase):
             "scripts/companion.py", "templates/docs.html", "templates/prototype.html",
         ):
             self.assertTrue((SKILL / name).exists(), name)
+
+    def test_orchestration_documentation_commands_include_host(self) -> None:
+        for path in (ROOT / "skills").rglob("*.md"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if "companion.py" in line and (" orchestration " in line or " context " in line):
+                    self.assertIn("--host", line, f"missing explicit host: {path}: {line}")
 
     def test_commands_have_description(self) -> None:
         for path in (ROOT / "commands").glob("*.md"):
@@ -103,6 +111,8 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("migrationTarget", client)
         self.assertIn("migrationActionEnabled", client)
         self.assertIn("workflowMode", client)
+        self.assertIn("启用 Agent 编排", client)
+        self.assertIn("v ? 'adaptive' : 'off'", client)
         self.assertIn("kimiMigrationTools", client)
         self.assertNotIn("requireRunConsent", client)
         self.assertIn("aria-label", client)
@@ -124,7 +134,7 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("https://", migration)
         node = os.environ.get("WC_NODE")
         if node:
-            proc = subprocess.run([node, "--check", str(plugin / "index.js")], capture_output=True, text=True)
+            proc = subprocess.run([node, "--check", str(plugin / "index.js")], capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(proc.returncode, 0, proc.stderr)
             # The Client bundle is served as a classic browser script. `node --check
             # client.js` would parse it as ESM (package.json says "type": "module")
@@ -133,7 +143,7 @@ class ManifestTests(unittest.TestCase):
             classic = TEST_TMP / ("client-" + uuid.uuid4().hex + ".cjs")
             classic.write_text(client, encoding="utf-8")
             try:
-                proc = subprocess.run([node, "--check", str(classic)], capture_output=True, text=True)
+                proc = subprocess.run([node, "--check", str(classic)], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 self.assertEqual(proc.returncode, 0, proc.stderr)
             finally:
                 classic.unlink(missing_ok=True)
@@ -196,7 +206,9 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(pkg["dsh"]["client"]["platform"], "web")
         self.assertIn('"./client"', json.dumps(pkg["exports"]))
         self.assertIn("dsh-plugin/**", pkg["files"])
-        self.assertIn("skills/programmer-workflow/**", pkg["files"])
+        self.assertIn("skills/**", pkg["files"])
+        for name in ("programmer-workflow", "programmer-code-editor", "programmer-docs-editor"):
+            self.assertTrue((ROOT / "skills" / name / "SKILL.md").is_file())
         self.assertIn("commands/**", pkg["files"])
         self.assertIn("Open-Settings.vbs", pkg["files"])
         self.assertTrue((ROOT / "Open-Settings.vbs").is_file())
@@ -209,6 +221,73 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("/programmer-workflow/balance", host)
         self.assertIn("screenshotCommand", host)
         self.assertIn("ensureBundledSkill", host)
+
+    def test_version_fields_are_consistent(self) -> None:
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertGreaterEqual(tuple(int(part) for part in version.split(".")), (0, 2, 0),
+                                "never downgrade an installed 0.2.0 copy")
+        documents = {
+            "package.json": json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"],
+            "dsh-plugin/package.json": json.loads((ROOT / "dsh-plugin" / "package.json").read_text(encoding="utf-8"))["version"],
+            "kimi.plugin.json": json.loads((ROOT / "kimi.plugin.json").read_text(encoding="utf-8"))["version"],
+            ".claude-plugin/plugin.json": json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"],
+            ".claude-plugin/marketplace.json": json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["plugins"][0]["version"],
+        }
+        for name, value in documents.items():
+            self.assertEqual(value, version, name)
+        host = (ROOT / "dsh-plugin" / "index.js").read_text(encoding="utf-8")
+        self.assertIn(f"const VERSION = '{version}'", host)
+        config_py = (SKILL / "scripts" / "lib" / "config.py").read_text(encoding="utf-8")
+        self.assertIn(f'PLUGIN_VERSION = "{version}"', config_py)
+        companion = (SKILL / "scripts" / "companion.py").read_text(encoding="utf-8")
+        self.assertIn(f'VERSION = "{version}"', companion)
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(f"[{version}]", changelog)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(version, readme)
+
+    def test_settings_surfaces_explain_lead_and_kimi_provider(self) -> None:
+        settings_js = (SKILL / "templates" / "settings.js").read_text(encoding="utf-8")
+        settings_html = (SKILL / "templates" / "settings.html").read_text(encoding="utf-8")
+        client = (ROOT / "dsh-plugin" / "client.js").read_text(encoding="utf-8")
+        for text in (settings_js, settings_html, client):
+            self.assertIn("仅 DSH", text)
+        self.assertIn("secondary_model", settings_js)
+        self.assertIn("secondary_model", client)
+        self.assertIn("不会自动派发或切换", settings_html)
+        self.assertIn("data-role-provider-hint", settings_js)
+        self.assertIn("providerOnKimi", client)
+        # The Kimi page must not present a DSH memory import entry.
+        settings_py = (SKILL / "scripts" / "lib" / "settings.py").read_text(encoding="utf-8")
+        self.assertIn("DSH 记忆不跨宿主", settings_py)
+        self.assertNotIn("DSH 旧记忆", settings_html)
+
+    def test_orchestration_default_and_off_mode_guidance(self) -> None:
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        reference = (SKILL / "references" / "orchestration.md").read_text(encoding="utf-8")
+        for text in (skill, reference):
+            self.assertIn("agentOrchestrationMode", text)
+            self.assertIn("defaults to `adaptive`", text)
+        self.assertIn("do not silently enable it", skill)
+        self.assertIn("Do not raise this for simple/low-coupling work", skill)
+        self.assertIn("## When orchestration is off", reference)
+        self.assertIn("**Pros**", reference)
+        self.assertIn("**Cons**", reference)
+        self.assertIn("do not edit `config.json` by hand", reference)
+        # The default is adaptive in both the Python CLI and the DSH surfaces.
+        common_py = (SKILL / "scripts" / "lib" / "common.py").read_text(encoding="utf-8")
+        self.assertIn('"agentOrchestrationMode": "adaptive"', common_py)
+        host = (ROOT / "dsh-plugin" / "index.js").read_text(encoding="utf-8")
+        self.assertIn("agentOrchestrationMode: 'adaptive'", host)
+        client = (ROOT / "dsh-plugin" / "client.js").read_text(encoding="utf-8")
+        self.assertIn("agentOrchestrationMode: 'adaptive'", client)
+        # Both settings surfaces state the trade-offs and the off-mode behavior.
+        settings_html = (SKILL / "templates" / "settings.html").read_text(encoding="utf-8")
+        for text in (client, settings_html):
+            self.assertIn("token 成本更高", text)
+            self.assertIn("简单任务仍直接处理", text)
+            self.assertIn("不会静默开启", text)
 
     def test_kimi_settings_surface(self) -> None:
         manifest = json.loads((ROOT / "kimi.plugin.json").read_text(encoding="utf-8"))
@@ -243,7 +322,7 @@ class ManifestTests(unittest.TestCase):
             'id="pwf-content"', 'id="pwf-savebar"',
         ):
             self.assertIn(dom_id, html)
-        for marker in ('role="switch"', 'aria-checked', 'aria-pressed', 'aria-live', 'data-section=', 'data-field='):
+        for marker in ('role="switch"', 'aria-checked', 'aria-pressed', 'aria-live', 'data-section=', 'data-field=', 'data-orchestration-toggle', '启用 Agent 编排'):
             self.assertIn(marker, html)
         self.assertNotIn(" onclick=", html)
         self.assertNotIn("<script>", html)
@@ -262,6 +341,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("location.hash", script)
         self.assertIn("aria-checked", script)
         self.assertIn("未保存修改", script)
+        self.assertIn("enabled ? 'adaptive' : 'off'", script)
         self.assertNotIn("eval(", script)
         self.assertNotIn("document.write", script)
         self.assertNotIn("innerHTML", script)
@@ -270,7 +350,7 @@ class ManifestTests(unittest.TestCase):
 
         node = os.environ.get("WC_NODE")
         if node:
-            proc = subprocess.run([node, "--check", str(templates / "settings.js")], capture_output=True, text=True)
+            proc = subprocess.run([node, "--check", str(templates / "settings.js")], capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
     @unittest.skipUnless(os.name == "nt", "PowerShell installer is Windows-only")
@@ -327,6 +407,8 @@ class ManifestTests(unittest.TestCase):
             text = agents.read_text(encoding="utf-8")
             self.assertIn("中文标题", text)
             self.assertEqual(text.count("<!-- programmer-workflow:start -->"), 1)
+            for name in ("programmer-workflow", "programmer-code-editor", "programmer-docs-editor"):
+                self.assertTrue((tmp / ".agents" / "skills" / name / "SKILL.md").is_file())
             uninstall = subprocess.run(
                 [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "install.ps1"),
                  "-Targets", "project", "-ProjectRoot", str(tmp), "-HomeDir", str(tmp), "-Uninstall"],
