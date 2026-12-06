@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import http.client
 import subprocess
 import sys
 import webbrowser
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kimi_settings_hook as hook
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -13,25 +15,23 @@ QUICK_URL = "http://127.0.0.1:8765/quick?host=kimi"
 
 
 def server_ready() -> bool:
-    connection = http.client.HTTPConnection(HOST, PORT, timeout=0.5)
-    try:
-        connection.request("GET", "/quick?host=kimi")
-        response = connection.getresponse()
-        response.read(0)
-        location = response.getheader("Location") or ""
-        return response.status == 302 and location.startswith("/?host=kimi#token=")
-    except (OSError, http.client.HTTPException):
-        return False
-    finally:
-        connection.close()
+    return hook._server_ready(PORT)
+
+
+def open_port(port: int) -> int:
+    url = f"http://{HOST}:{port}/quick?host=kimi"
+    if webbrowser.open(url):
+        return 0
+    print("Open this URL manually: " + url, file=sys.stderr)
+    return 2
 
 
 def main() -> int:
     if server_ready():
-        if webbrowser.open(QUICK_URL):
-            return 0
-        print("Open this URL manually: " + QUICK_URL, file=sys.stderr)
-        return 2
+        return open_port(PORT)
+    discovered = hook._discover_server()
+    if discovered is not None:
+        return open_port(discovered)
     root = Path(__file__).resolve().parent.parent
     companion = root / "skills" / "programmer-workflow" / "scripts" / "companion.py"
     if not companion.is_file():
@@ -46,7 +46,7 @@ def main() -> int:
         "--workspace",
         str(root),
         "--port",
-        str(PORT),
+        "0",
         "--open",
     ])
 

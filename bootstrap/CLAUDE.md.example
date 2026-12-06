@@ -7,5 +7,5 @@ Load the `programmer-workflow` skill at the start of a session. Before acting, r
 python "<skill-dir>/scripts/companion.py" boot --host generic --workspace .
 ```
 
-Obey active memory; ask before relying on proposed entries. If memory conflicts with the current request, ask which to keep. Follow the skill's ask, stall, debugging, docs and prototype protocols.
+Obey active memory; ask before relying on proposed entries. If memory conflicts with the current request, ask which to keep. Follow only the general rules in `programmer-workflow`; load leader/execution expert skills by role, and trigger screenshot, migration, settings and balance only as plugin features.
 <!-- programmer-workflow:end -->

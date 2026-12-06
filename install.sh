@@ -3,7 +3,7 @@
 set -eu
 
 SKILL_NAME="programmer-workflow"
-EXPERT_SKILLS="programmer-code-editor programmer-docs-editor"
+EXPERT_SKILLS="programmer-leader programmer-code-editor programmer-docs-editor programmer-prototype-designer programmer-reviewer"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE="$SCRIPT_DIR/skills/$SKILL_NAME"
 START_MARKER="<!-- programmer-workflow:start -->"

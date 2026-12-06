@@ -202,7 +202,8 @@
           <header class="pwf-card-head">
             <div class="pwf-card-heading">
               <h2 class="pwf-card-title" id="pwf-h-orchestration">Agent 编排与专家模型</h2>
-              <p class="pwf-card-desc">默认自适应：简单任务直接执行；只有复杂且可分离的任务才使用程序修改和文档编辑专家。同文件 Worker 按队列、互斥锁和哈希串行。</p>
+              <p class="pwf-card-desc">Agent 只有 leader、routine、complex 三类；代码、文档、原型、评审是工单加载的专家 Skill。普通与复杂执行可并行，同文件仍按队列、互斥锁和哈希串行。</p>
+              <button type="button" class="pwf-btn pwf-model-guide" data-model-guide-link>模型名称对照表 ↗</button>
             </div>
           </header>
           <div class="pwf-toggle-list pwf-toggle-list--single">
@@ -232,7 +233,7 @@
               <input class="pwf-input" id="f-agentOrchestrationMaxReworkRounds" data-field-input="agentOrchestrationMaxReworkRounds" type="number" min="0" max="3" step="1">
             </div>
           </div>
-          <p class="pwf-help">Kimi 的 model 填 secondary_model 池 alias，provider 不生效（仅 DSH 使用）；DSH 填允许列表中的 provider + model。lead 是 PM 主会话偏好，使用宿主当前主模型，不会自动派发或切换；填错只会在 boot/status 警告，不阻断编排初始化。code/docs 是执行默认模型，complex 工单可升级到 escalation，reviewer 固定走其配置。无效显式 Worker/Reviewer 路由会报错，不静默回退。</p>
+          <p class="pwf-help">Kimi 的 model 填 secondary_model 池 alias，provider 不生效（仅 DSH 使用）；DSH 填允许列表中的 provider + model。leader 是主会话偏好，不会自动派发或切换。routine/complex 只决定执行模型；专家 Skill 由工单按 code/docs/prototype/reviewer 自动加载，复杂升级仍使用 complex 路由。无效显式路由会报错，不静默回退。</p>
           <div id="pwf-role-fields"></div>
         </section>
 
@@ -292,13 +293,13 @@
             <div class="pwf-field" data-field="satisfactionThreshold">
               <label class="pwf-label" for="f-satisfactionThreshold">满意阈值</label>
               <input class="pwf-input" id="f-satisfactionThreshold" data-field-input="satisfactionThreshold" type="number" min="1" max="10" step="1" inputmode="numeric" aria-describedby="help-satisfactionThreshold err-satisfactionThreshold">
-              <p class="pwf-help" id="help-satisfactionThreshold">连续未满足达到该轮数后触发卡壳升级，范围 1–10。</p>
+              <p class="pwf-help" id="help-satisfactionThreshold">同一目标和验收标准下，连续否定本轮修改达到该轮数后停止试错；新增需求不计，范围 1–10。</p>
               <p class="pwf-field-error" id="err-satisfactionThreshold" data-field-error="satisfactionThreshold" hidden></p>
             </div>
             <div class="pwf-field" data-field="bugfixThreshold">
               <label class="pwf-label" for="f-bugfixThreshold">缺陷阈值</label>
               <input class="pwf-input" id="f-bugfixThreshold" data-field-input="bugfixThreshold" type="number" min="1" max="10" step="1" inputmode="numeric" aria-describedby="help-bugfixThreshold err-bugfixThreshold">
-              <p class="pwf-help" id="help-bugfixThreshold">同一缺陷修复失败达到该次数后触发，范围 1–10。</p>
+              <p class="pwf-help" id="help-bugfixThreshold">同一 bug 实质修复失败达到该次数后停止同方向尝试并完整问询，范围 1–10。</p>
               <p class="pwf-field-error" id="err-bugfixThreshold" data-field-error="bugfixThreshold" hidden></p>
             </div>
             <div class="pwf-field" data-field="retentionDays">

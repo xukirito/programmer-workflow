@@ -1,12 +1,12 @@
 # AGENTS.md · Programmer Workflow repository
 
-This repository builds a portable Agent Skill / plugin. The installable payloads are `skills/programmer-workflow/` plus the DSH/Kimi expert skills `skills/programmer-code-editor/` and `skills/programmer-docs-editor/`; the root also holds host manifests, installers, examples, tests, and this project's own docs.
+This repository builds a portable Agent Skill / plugin. The installable payloads are the universal rules in `skills/programmer-workflow/` plus the role skills `programmer-leader`, `programmer-code-editor`, `programmer-docs-editor`, `programmer-prototype-designer`, and `programmer-reviewer`; the root also holds host manifests, installers, examples, tests, and this project's own docs.
 
 ## Read first
 
 - `README.md` — concise user-facing capabilities, host roots, commands and safety boundaries.
-- `skills/programmer-workflow/SKILL.md` — the protocol the model follows.
-- `skills/programmer-workflow/references/` — detailed protocols; load only the relevant file.
+- `skills/programmer-workflow/SKILL.md` — the universal rules every agent follows; no leader, expert-implementation, or plugin-feature tutorials.
+- `skills/programmer-leader/SKILL.md` and the other role `SKILL.md` files — role-specific behavior; load only the relevant role and its owned reference files.
 - `docs/spec.json` — the spec used to generate this project's own `docs/Architecture.html` and `docs/Features.html`.
 
 ## Development rules
@@ -45,8 +45,8 @@ python examples/build_prototype_spec.py
 ## Package layout
 
 - `skills/programmer-workflow/scripts/companion.py` — CLI entry (including `settings`).
-- `skills/programmer-workflow/scripts/lib/` — memory, bounded project context, adaptive orchestration and same-file locks, prompt coaching, scan, debug, stall, render, strict `config.py`, local `settings.py`, environment preflight and model-vision `screenshot.py` capture.
-- `skills/programmer-code-editor/` / `skills/programmer-docs-editor/` — the two execution expert Skills; `agents/` contains Kimi worker/reviewer roles without model frontmatter.
+- `skills/programmer-workflow/scripts/lib/` — shared memory/recall, bounded project context, lead/routine/complex orchestration and same-file locks, prompt coaching, scan, debug, stall, render, strict `config.py`, local `settings.py`, environment preflight and model-vision `screenshot.py` capture.
+- `skills/programmer-leader/` — leader behavior and orchestration reference; `skills/programmer-code-editor/` owns implementation/debugging/rollback, `skills/programmer-docs-editor/` owns docs, `skills/programmer-prototype-designer/` owns prototypes, and `skills/programmer-reviewer/` owns read-only review. `agents/` contains only leader/executor/complex-executor bindings without model frontmatter.
 - `skills/programmer-workflow/scripts/platform/` — Windows capture helper; writes UTF-8 and requires a UTF-8 BOM for Windows PowerShell 5.
 - `skills/programmer-workflow/templates/` — `base.css`, `docs.*`, `prototype.*`, `review.js`, `settings.html/css/js`.
 - `kimi.plugin.json` + `SYSTEM.md` + `commands/` + `scripts/kimi_settings_hook.py` + `scripts/kimi_open_settings.py` + `Open-Settings.{vbs,cmd,sh}` — Kimi plugin surface; Windows users double-click VBS or CMD, Linux users run the shell launcher, while `settings.md` remains the fallback.
@@ -80,5 +80,5 @@ At the start of every task, load the `programmer-workflow` skill if it is availa
 python ".agents\skills\programmer-workflow\scripts\companion.py" boot --host dsh --workspace .
 ```
 
-Obey **active** memory entries. Treat **proposed** entries as suggestions that need the user's approval first. If active memory conflicts with the user's current instruction, ask which one to keep. Follow the skill's ask, stall, debugging, docs and prototype protocols. Do not edit this block by hand; the installer owns it.
+Obey **active** memory entries. Treat **proposed** entries as suggestions that need the user's approval first. If active memory conflicts with the user's current instruction, ask which one to keep. Follow only the general rules in programmer-workflow; load leader/execution expert skills by role, and trigger screenshot, migration, settings and balance only as plugin features. Do not edit this block by hand; the installer owns it.
 <!-- programmer-workflow:end -->

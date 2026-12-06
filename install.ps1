@@ -37,7 +37,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $SkillName = "programmer-workflow"
-$ExpertSkillNames = @("programmer-code-editor", "programmer-docs-editor")
+$ExpertSkillNames = @("programmer-leader", "programmer-code-editor", "programmer-docs-editor", "programmer-prototype-designer", "programmer-reviewer")
 $Source = Join-Path $PSScriptRoot "skills\$SkillName"
 $StartMarker = "<!-- programmer-workflow:start -->"
 $EndMarker = "<!-- programmer-workflow:end -->"
@@ -192,7 +192,7 @@ At the start of every task, load the ``programmer-workflow`` skill if it is avai
 $bootLine
 ``````
 
-Obey **active** memory entries. Treat **proposed** entries as suggestions that need the user's approval first. If active memory conflicts with the user's current instruction, ask which one to keep. Follow the skill's ask, stall, debugging, docs and prototype protocols. Do not edit this block by hand; the installer owns it.
+Obey **active** memory entries. Treat **proposed** entries as suggestions that need the user's approval first. If active memory conflicts with the user's current instruction, ask which one to keep. Follow only the general rules in `programmer-workflow`; load leader/execution expert skills by role, and trigger screenshot, migration, settings and balance only as plugin features. Do not edit this block by hand; the installer owns it.
 $EndMarker
 "@
 }

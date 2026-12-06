@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Start the loopback settings server for Kimi's plugin-details shortcut.
-
-A SessionStart hook starts one long-lived 127.0.0.1 server on the fixed port
-used by the manifest's websiteURL. The /quick link opens the token-protected
-settings page without a model turn or a user-entered command.
-"""
+"""Start or discover the correct loopback settings server for Kimi."""
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -18,20 +14,59 @@ from typing import Any, Dict, Optional
 
 PORT = 8765
 HOST = "127.0.0.1"
+API_VERSION = 2
+
+
+def _expected_root() -> Path:
+    override = os.environ.get("PROGRAMMER_WORKFLOW_GLOBAL")
+    if override:
+        return Path(os.path.abspath(os.path.expanduser(override)))
+    home = os.environ.get("KIMI_HOME") or "~/.kimi-code"
+    return Path(os.path.abspath(os.path.expanduser(home))) / "programmer-workflow"
+
+
+def _root_hash() -> str:
+    logical = os.path.normcase(os.path.abspath(str(_expected_root())))
+    return hashlib.sha256(logical.encode("utf-8")).hexdigest()
+
+
+def _health(port: int) -> Optional[Dict[str, Any]]:
+    connection = http.client.HTTPConnection(HOST, port, timeout=0.5)
+    try:
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        raw = response.read()
+        if response.status != 200:
+            return None
+        payload = json.loads(raw.decode("utf-8"))
+        expected = {
+            "ok": True,
+            "application": "programmer-workflow",
+            "apiVersion": API_VERSION,
+            "host": "kimi",
+            "configRootHash": _root_hash(),
+        }
+        if all(payload.get(key) == value for key, value in expected.items()):
+            return payload
+        return None
+    except (OSError, ValueError, UnicodeError, http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
 
 
 def _server_ready(port: int) -> bool:
-    connection = http.client.HTTPConnection(HOST, port, timeout=0.5)
+    return _health(port) is not None
+
+
+def _discover_server() -> Optional[int]:
+    path = _expected_root() / "settings-server.json"
     try:
-        connection.request("GET", "/quick?host=kimi")
-        response = connection.getresponse()
-        response.read(0)
-        location = response.getheader("Location") or ""
-        return response.status == 302 and location.startswith("/?host=kimi#token=")
-    except (OSError, http.client.HTTPException):
-        return False
-    finally:
-        connection.close()
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        port = int(payload["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return port if _server_ready(port) else None
 
 
 def _companion() -> Optional[Path]:
@@ -67,24 +102,10 @@ def _read_payload() -> Dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def main() -> int:
-    payload = _read_payload()
-    if _server_ready(PORT):
-        return 0
-    companion = _companion()
-    if companion is None:
-        return 0
-    workspace = _workspace(payload)
+def _spawn(companion: Path, workspace: Path, port: int) -> None:
     command = [
-        sys.executable,
-        str(companion),
-        "settings",
-        "--host",
-        "kimi",
-        "--workspace",
-        str(workspace),
-        "--port",
-        str(PORT),
+        sys.executable, str(companion), "settings", "--host", "kimi",
+        "--workspace", str(workspace), "--port", str(port),
     ]
     kwargs = {
         "stdin": subprocess.DEVNULL,
@@ -101,15 +122,39 @@ def main() -> int:
         kwargs["creationflags"] = flags
     else:
         kwargs["start_new_session"] = True
+    subprocess.Popen(command, **kwargs)
+
+
+def main() -> int:
+    payload = _read_payload()
+    if _server_ready(PORT):
+        return 0
+    companion = _companion()
+    if companion is None:
+        return 0
+    workspace = _workspace(payload)
     try:
-        subprocess.Popen(command, **kwargs)
+        _spawn(companion, workspace, PORT)
     except OSError:
         return 0
     for _ in range(20):
         if _server_ready(PORT):
             return 0
         time.sleep(0.1)
-    return 0
+
+    # A stale or unrelated fixed-port server is never reused or killed.
+    try:
+        _spawn(companion, workspace, 0)
+    except OSError:
+        return 0
+    for _ in range(30):
+        port = _discover_server()
+        if port is not None:
+            print(f"Programmer Workflow settings: http://{HOST}:{port}/quick?host=kimi", file=sys.stderr)
+            return 0
+        time.sleep(0.1)
+    print("Programmer Workflow settings server did not become ready; use the settings command on a random port.", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

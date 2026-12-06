@@ -22,7 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 from lib import debug  # noqa: E402
 from lib import scan as scanlib  # noqa: E402
 from lib import stall as stalllib  # noqa: E402
-from lib.memory import MemoryDataError, MemoryStore, boot_payload, boot_text, text_boot_block  # noqa: E402
+from lib.memory import MemoryDataError, MemoryStore, boot_payload, boot_text, recall_memories, text_boot_block  # noqa: E402
 from lib.common import load_plugin_config, workspace_output_path, workspace_state  # noqa: E402
 import companion  # noqa: E402
 
@@ -85,6 +85,49 @@ class MemoryTests(TempCase):
         self.assertIn(proposed["text"], text_boot_block(store))
         payload = boot_payload(self.ws)
         self.assertGreaterEqual(payload["user"]["counts"]["active"], 1)
+
+    def test_recall_is_relevant_scoped_and_active_only(self) -> None:
+        user = MemoryStore("user", home=self.home)
+        user.ensure()
+        active, _ = user.add(
+            kind="preference", text="沟通使用中文，代码与命令保留原文。",
+            status="active", tags=["language", "core"],
+        )
+        proposed, _ = user.add(kind="habit", text="每次回答都附加长篇总结。", status="proposed")
+        local = MemoryStore("workspace", workspace=self.ws)
+        local.ensure()
+        project, _ = local.add(
+            kind="convention", text="设置页通过原子写入保存 config.json。",
+            evidence=["skills/programmer-workflow/templates/settings.js"], status="active",
+        )
+
+        result = recall_memories(self.ws, "中文沟通和设置保存", ["templates/settings.js"])
+        ids = {entry["id"] for entry in result["entries"]}
+        self.assertIn(active["id"], ids)
+        self.assertIn(project["id"], ids)
+        self.assertNotIn(proposed["id"], ids)
+        self.assertTrue(result["active_only"])
+        self.assertFalse(result["model_called"])
+
+        only_project = recall_memories(self.ws, "", ["skills/programmer-workflow/templates/settings.js"], scope="workspace")
+        self.assertEqual([entry["id"] for entry in only_project["entries"]], [project["id"]])
+        self.assertEqual(recall_memories(self.ws, "完全无关的词")["entries"], [])
+        with self.assertRaises(ValueError):
+            recall_memories(self.ws, "")
+
+    def test_recall_cli_returns_json(self) -> None:
+        store = MemoryStore("workspace", workspace=self.ws)
+        store.ensure()
+        entry, _ = store.add(kind="convention", text="保存后重新读取配置。", status="active")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = companion.main([
+                "memory", "recall", "--workspace", str(self.ws), "--scope", "workspace",
+                "--query", "重新读取配置", "--json",
+            ])
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["entries"][0]["id"], entry["id"])
 
     def test_dedupe_and_reject(self) -> None:
         store = MemoryStore("workspace", workspace=self.ws)

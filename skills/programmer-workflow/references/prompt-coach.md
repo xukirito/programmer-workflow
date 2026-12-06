@@ -1,11 +1,11 @@
-# Prompt coach — local hints, user-owned rewrite
+# 长输入提示 · 本地建议，用户决定是否修改
 
-Disabled by default. When `promptCoachEnabled=true`, prompts at or above `promptCoachCharThreshold` are checked locally for goal, context, scope, constraints, acceptance and expected output. Length alone is not a defect: a structured, sufficiently complete long request passes without interruption.
+默认关闭。只有 `promptCoachEnabled=true` 且输入达到 `promptCoachCharThreshold` 时，才在本地检查目标、上下文、范围、约束、验收和期望输出。长度本身不是缺陷，结构完整的长请求不应被打断。
 
-Slash commands, mostly code/log input and `按原文继续` are skipped. No raw prompt is written to memory, logs or disk.
+Slash 命令、主要内容为代码/日志的输入，以及包含 `按原文继续` 的输入直接跳过。原始输入不得写入记忆、日志或磁盘。
 
-If hints are needed, the host adds them to the same turn. The Lead must not start the original task yet: show at most three concrete suggestions in the user's language, then ask the user to revise or reply `按原文继续`. Do not produce an automatic rewrite.
+需要建议时，宿主在同一轮附加建议。当前 Agent 暂不开始原任务，最多展示三条具体建议，请用户自行修改或回复 `按原文继续`；不得自动生成改写稿。
 
-Kimi uses `UserPromptSubmit`; DSH uses native `agent/pre-step`. DSH is not hard-blocked because its reject decision has no user-visible reason. Hooks fail open.
+Kimi 使用 `UserPromptSubmit`，DSH 使用原生 `agent/pre-step`。hook 失败时保持原任务可用（fail open）。
 
-Future automatic optimization is a separate feature: it must preserve the original, show a diff, use an explicitly configured model route and require user confirmation.
+未来若增加自动优化，必须保留原文、展示 diff、使用用户明确配置的模型路由，并在应用前再次确认。

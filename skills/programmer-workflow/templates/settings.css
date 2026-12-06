@@ -447,6 +447,7 @@ a { color: var(--pwf-primary); }
 }
 
 .pwf-help { margin-top: 4px; color: var(--pwf-muted); font-size: 12px; line-height: 1.6; }
+.pwf-btn.pwf-model-guide { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 4px; border-color: var(--pwf-primary); background: var(--pwf-primary-soft); color: var(--pwf-primary); font-weight: 600; }
 .pwf-help code,
 .pwf-page-note code,
 .pwf-advanced code { font-family: var(--pwf-mono); font-size: 11.5px; overflow-wrap: anywhere; }

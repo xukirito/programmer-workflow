@@ -1,7 +1,46 @@
 # Changelog
 
-All notable changes to Programmer Workflow. The project is in **v0.2.0 preview** and has **no GitHub
+All notable changes to Programmer Workflow. The project is in **v0.2.1 preview** and has **no GitHub
 Release or tag yet**; entries below describe the source tree, not a published binary.
+
+## [0.2.1] - 2026-12-06 (preview, source only, unpublished)
+
+### Changed
+
+- **Memory lifecycle**: added deterministic `memory recall` for relevant active entries and explicit
+  trigger rules for candidate capture, approval, audit and reviewed archive. Inferred habits never become
+  active automatically; time alone never archives or deletes memory.
+- **Complete questioning and stall semantics**: no per-round question cap. Oversized structured questions
+  become one complete text questionnaire. Repeated “wrong direction/not what I wanted” feedback counts as
+  a failed substantive attempt, with immediate stop on explicit stop requests and industry-practice options
+  when the user cannot define the next step.
+- **Skill ownership**: `skills/programmer-workflow/SKILL.md` is now only the universal ruleset. Added
+  `programmer-leader`, `programmer-prototype-designer`, and `programmer-reviewer`; moved orchestration,
+  debugging, docs, and prototype references into their owning roles. Code expertise now includes logging,
+  triage, verification, and rollback. Screenshot/migration/settings/balance remain plugin features rather
+  than universal agent rules. Role documentation is Chinese-first while identifiers and protocol markers
+  stay executable.
+- **Three agent classes**: orchestration now uses only `lead`, `routine`, and `complex` model routes.
+  `code/docs/prototype/reviewer` are ticket specializations loaded through Skills, with parallel routine
+  and complex executors, same-file serialization, and a complex read-only reviewer. Legacy five-role
+  config migrates deterministically and preserves model/skill preferences. Agents are now
+  `leader/executor/complex-executor`.
+- **Kimi settings persistence**: loopback servers publish non-secret protocol/host/config-root identity;
+  stale or mismatched fixed-port services are never reused or killed. Launchers discover or start the
+  correct random-port instance. Successful saves are read back, return the actual `configPath`, and keep
+  the draft visible on failure. Section navigation now preserves the URL token across reloads.
+- **DSH balance and real usage**: the sidebar now has a two-line balance/token card, an accessible
+  hover/focus summary, separate official-usage navigation and refresh actions, rail/loading/error states.
+  `usage.js` incrementally folds real `assistant/message.usage`, skips inherited events, yields during cold
+  scans, reports partial failures, and caches counters only—no prompt/response bodies, credentials, or
+  hard-coded cost estimates. The sidebar now mounts its own stylesheet and theme-variable scope.
+- **Model-route guidance and code craft**: all three agent-class inputs now show host-specific examples
+  and explain when to leave Lead blank or choose a stronger complex route. A linked model-name guide
+  maps Kimi display names to valid aliases and shows DSH provider/model/effort examples without inventing
+  unverified aliases such as K2.8 Preview. The code expert also records
+  maintainability rules: deterministic single-direction transforms borrow functional composition,
+  low-level memory/storage paths keep explicit ownership and simple pointer/resource calls, and existing
+  readable code is never rewritten merely to satisfy a paradigm.
 
 ## [0.1.1] - 2026-11-07 (preview, source only)
 

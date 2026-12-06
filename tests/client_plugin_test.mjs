@@ -266,7 +266,8 @@ assert.doesNotMatch(notStarted, /无需再次操作/, 'a fresh profile must not 
 assert.doesNotMatch(notStarted, /读取配置失败/, 'the page must not fall into its error state')
 assert.match(notStarted, /迁移教程与支持矩阵/, 'the settings page links to the migration guide')
 assert.match(notStarted, /截图 \/ 大模型识别 \/ 剪贴板/, 'the screenshot switch is on the DSH settings page')
-assert.match(notStarted, /左下角显示账号余额/, 'the balance switch is on the DSH settings page')
+assert.match(notStarted, /左下角显示余额与用量/, 'the balance and usage switch is on the DSH settings page')
+assert.match(notStarted, /模型名称对照表/, 'the model-route guide is linked from orchestration settings')
 
 // Verified stage 1: no repeated prompt, the default action is "move to a new address".
 const completed = await renderPage(statusWith({
@@ -374,11 +375,22 @@ fetchImpl = async (url) => {
       bonusWallets: [{ currency: 'CNY', balance: '0' }],
       refreshSeconds: 60,
       at: '2026-11-07T05:55:20.119Z',
+      links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' },
+      usage: {
+        available: true,
+        buckets: {
+          today: { requests: 2, input: 1000, output: 500, total: 1500 },
+          last7: { requests: 5, input: 2500, output: 1500, total: 4000 },
+          total: { requests: 8, input: 6000, output: 3000, total: 9000 },
+        },
+        scan: { running: false, done: 1, total: 1, error: '' },
+      },
     }),
   }
 }
 const balanceComponent = balanceRegistration.component
-assert.equal(renderComponent(balanceComponent, { wide: true }), null, 'the chip renders nothing before data arrives')
+const initialBalanceText = collect(renderComponent(balanceComponent, { wide: true }), []).join(' ')
+assert.match(initialBalanceText, /正在读取账户数据/, 'the chip exposes a loading state before data arrives')
 const balanceStore = storeOf(balanceComponent)
 for (const effect of balanceStore.effects) {
   if (effect) await effect()
@@ -389,5 +401,21 @@ const balanceText = collect(balanceTree, []).join(' ')
 assert.match(balanceText, /余额/)
 assert.match(balanceText, /¥73\.45/)
 assert.doesNotMatch(balanceText, /\+¥0/, 'zero bonus must not render')
+assert.match(balanceText, /今日 1\.5K · 近7日 4K/)
+assert.match(balanceTree.props.className, /pwf-shell/, 'the balance card owns the theme-variable scope')
+assert.equal(balanceTree.props.children[0].type.name, 'Style', 'the sidebar balance chip injects its own stylesheet')
+const balanceCard = balanceTree.props.children[1]
+const mainBalanceLink = balanceCard.props.children[0]
+const refreshBalanceButton = balanceCard.props.children[1]
+assert.equal(mainBalanceLink.props.href, 'https://platform.deepseek.com/usage')
+assert.equal(mainBalanceLink.props.target, '_blank')
+assert.equal(refreshBalanceButton.props['aria-label'], '立即刷新余额与用量', 'refresh is separate from the full-page link')
+balanceTree.props.onMouseEnter()
+const openBalanceTree = renderComponent(balanceComponent, { wide: true })
+const popoverText = collect(openBalanceTree, []).join(' ')
+assert.match(popoverText, /累计/)
+assert.match(popoverText, /9K/)
+assert.match(popoverText, /查看完整用量/)
+assert.match(popoverText, /用量来自本机 DSH 会话记录/)
 
 console.log('client plugin tests ok')

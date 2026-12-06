@@ -35,38 +35,74 @@ WORKFLOW_MODES = {
 }
 DEFAULT_WORKFLOW_MODE = "plan"
 ORCHESTRATION_MODES = ("off", "adaptive", "always")
-ORCHESTRATION_ROLE_NAMES = ("lead", "code", "docs", "reviewer", "escalation")
+ORCHESTRATION_ROLE_NAMES = ("lead", "routine", "complex")
+ORCHESTRATION_SPECIALIZATIONS = ("code", "docs", "prototype", "reviewer")
+ROUTE_FIELDS = ("provider", "model", "effort")
+DEFAULT_SPECIALIZATION_SKILLS = {
+    "code": "programmer-code-editor",
+    "docs": "programmer-docs-editor",
+    "prototype": "programmer-prototype-designer",
+    "reviewer": "programmer-reviewer",
+}
 
 
 def default_orchestration_roles() -> dict[str, dict[str, str]]:
-    roles = {
-        name: {"provider": "", "model": "", "effort": "", "skill": ""}
+    return {
+        name: {"provider": "", "model": "", "effort": ""}
         for name in ORCHESTRATION_ROLE_NAMES
     }
-    roles["code"]["skill"] = "programmer-code-editor"
-    roles["docs"]["skill"] = "programmer-docs-editor"
-    return roles
+
+
+def normalize_specialization_skills(value: Any, legacy_roles: Any = None) -> dict[str, str]:
+    result = dict(DEFAULT_SPECIALIZATION_SKILLS)
+    legacy = legacy_roles if isinstance(legacy_roles, dict) else {}
+    for name in ("code", "docs"):
+        candidate = legacy.get(name)
+        if isinstance(candidate, dict) and str(candidate.get("skill") or "").strip():
+            result[name] = str(candidate["skill"]).strip()[:200]
+    source = value if isinstance(value, dict) else {}
+    for name in ORCHESTRATION_SPECIALIZATIONS:
+        candidate = source.get(name)
+        if isinstance(candidate, str) and candidate.strip():
+            result[name] = candidate.strip()[:200]
+    return result
+
+
+def _configured_route(value: Any) -> bool:
+    return isinstance(value, dict) and any(str(value.get(field) or "").strip() for field in ROUTE_FIELDS)
+
+
+def _first_route(source: dict[str, Any], names: Iterable[str]) -> dict[str, Any]:
+    for name in names:
+        candidate = source.get(name)
+        if _configured_route(candidate):
+            return candidate
+    return {}
 
 
 def normalize_orchestration_roles(value: Any) -> dict[str, dict[str, str]]:
     source = value if isinstance(value, dict) else {}
     result = default_orchestration_roles()
+    candidates = {
+        "lead": source.get("lead"),
+        "routine": _first_route(source, ("routine", "code", "docs")),
+        "complex": _first_route(source, ("complex", "escalation", "reviewer", "code", "docs")),
+    }
     for name in ORCHESTRATION_ROLE_NAMES:
-        candidate = source.get(name)
+        candidate = candidates[name]
         if not isinstance(candidate, dict):
             continue
-        for field in ("provider", "model", "effort", "skill"):
-            text = str(candidate.get(field) or "").strip()
-            result[name][field] = text[:200]
+        for field in ROUTE_FIELDS:
+            result[name][field] = str(candidate.get(field) or "").strip()[:200]
     return result
 
 
 def route_warnings(host: Any, role: str, route: Any) -> list[str]:
     """Non-fatal model-route problems for boot/status reporting.
 
-    Strict roles (worker defaults, reviewer, escalation) still raise in the
-    orchestration module. The Lead route is only a host-selection preference,
-    so its problems must be visible without blocking run creation.
+    Routine/complex routes still raise in the orchestration module. The lead
+    route is only a host-selection preference, so its problems are visible
+    without blocking run creation.
     """
     if not isinstance(route, dict):
         return [f"role {role}: route must be an object"]
@@ -216,6 +252,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "balanceRefreshSeconds": 60,
     "agentOrchestrationMode": "adaptive",
     "agentOrchestrationRoles": default_orchestration_roles(),
+    "agentOrchestrationSkills": dict(DEFAULT_SPECIALIZATION_SKILLS),
     "agentOrchestrationMaxWorkers": 3,
     "agentOrchestrationMaxReworkRounds": 1,
     "memoryBootCharBudget": 6000,
@@ -318,6 +355,9 @@ def load_plugin_config(workspace: Path | None = None) -> dict[str, Any]:
         mode = str(data.get("agentOrchestrationMode") or "").strip().lower()
         cfg["agentOrchestrationMode"] = mode if mode in ORCHESTRATION_MODES else "adaptive"
         cfg["agentOrchestrationRoles"] = normalize_orchestration_roles(data.get("agentOrchestrationRoles"))
+        cfg["agentOrchestrationSkills"] = normalize_specialization_skills(
+            data.get("agentOrchestrationSkills"), data.get("agentOrchestrationRoles"),
+        )
         cfg["promptCoachMode"] = "advise"
     for key in ("workspaceDataDir", "debugLogDir", "docsDir", "prototypeFile"):
         cfg[key] = safe_workspace_relative(cfg.get(key), str(DEFAULT_CONFIG[key]))

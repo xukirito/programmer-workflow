@@ -1,30 +1,83 @@
-# Memory — user, workspace, approval
+# 两级记忆 · 召回、候选、审核与归档
 
-Memory keeps habits and workspace facts across sessions. It is deliberately simple: one JSON file and one rendered Markdown file per scope, plus one approval gate.
+记忆分为当前宿主的用户（全局）记忆和工作区记忆。每级包含 `memory.json`、可读的 `MEMORY.md` 和写锁；只有 `active` 是行为规则，`proposed` 等待用户，`rejected/archived` 只保留审计。
 
-## Scopes
+## 作用域与隔离
 
-| Scope | Location | Belongs there |
+| Scope | 位置 | 内容 |
 |---|---|---|
-| User (global) | `<host-home>/programmer-workflow/memory` for the selected host | Communication style, language, answer structure, tool preferences, “always/never” rules that apply across projects for that host |
-| Workspace | `<workspace>/.programmer-workflow/` (configurable in settings) | Project conventions, architecture decisions, environment facts, commands, “this repo is dev-only / no hardware” |
+| User | 当前宿主 `<host-home>/programmer-workflow/memory` | 沟通、语言、工具偏好、跨项目规则 |
+| Workspace | `<workspace>/.programmer-workflow/`（可配置） | 项目约定、环境事实、架构决策、项目命令 |
 
-Hosts are independent: DSH uses `<DSH_HOME>`, Kimi uses `<KIMI_HOME>`, CodeBuddy uses `<CODEBUDDY_HOME>`, etc. A non-DSH command must not fall back to `~/.dsh`. Only legacy `.workflow-companion` memory may be imported once with conflict checks. DSH memory is not a candidate for another host and explicit cross-host imports are rejected. Workspace memory belongs to the project and never moves with a host/plugin migration.
+宿主根由 `--host` / `PROGRAMMER_WORKFLOW_HOST` 选择。禁止非 DSH 回退到 `~/.dsh`，禁止跨宿主发现或导入 DSH 记忆。工作区记忆属于项目，不随应用/插件迁移。
 
-A workspace root is the nearest ancestor containing `.git` or `.programmer-workflow`; otherwise the current directory. Override with `--workspace`; select the host with `--host`/`PROGRAMMER_WORKFLOW_HOST`.
+`PROGRAMMER_WORKFLOW_GLOBAL` 是当前宿主的插件根 override；`PROGRAMMER_WORKFLOW_HOME` 是精确记忆目录 override。写全局记忆失败时不得静默降级到工作区，应说明授权或 override 选项。
 
-## Files
+## 状态机
 
-- `memory.json` — structured entries, including proposed/rejected/archived audit history.
-- `MEMORY.md` — rendered active + proposed; the model reads this at boot.
-- `memory.lock` — short-lived write lock.
-- `README.md` — local explanation.
+```text
+propose ──accept──▶ active ──forget──▶ deleted
+   │                  │
+   ├──reject──▶ rejected
+   └──edit────▶ proposed
 
-Only `active` entries are obeyed. `proposed` entries are suggestions that need the user. `rejected` entries are kept for audit but never rendered as rules. `archived` entries were merged into an active target through an approved compact operation.
+active + 已审核 compact 来源 ──▶ archived（仅审计）
+```
 
-On DSH/Kimi, `memoryBootCharBudget` bounds the combined active user/workspace boot block. `core` tagged entries load first; omitted entries stay active on disk and are reported. `memory audit` finds exact/near duplicates and budget pressure without changing anything. After user review, `memory compact --target <id> --sources <ids...> --text <replacement> --yes` atomically updates the target and archives sources with audit links. It never approves unrelated proposals.
+- 推断出的习惯只能 `proposed`。
+- 用户明确“记住”且 scope 清楚时可写 `active`。
+- 用户明确陈述的环境事实可立即写工作区 `active`。
+- 工作区提升到用户级时只能创建用户级 `proposed`。
 
-## Entry schema
+## A. 使用召回的触发点
+
+### 会话启动
+
+`boot` 只加载 active。DSH/Kimi 按 `memoryBootCharBudget` 控制用户+工作区合计字符，`core` 优先；被预算省略的条目仍在磁盘上 active，只报告省略，不删除。
+
+### 新任务、主题切换和关键决策
+
+- 新任务涉及用户偏好、工具选择、项目命令或环境时召回相关条目。
+- 主题明显切换、摘要后细节缺失、进入架构/环境等关键决策时再次召回。
+- 简单明确任务若 boot 已包含所需规则，不重复检索；禁止每轮全量注入。
+
+新增命令：
+
+```bash
+python "<skill>/scripts/companion.py" memory recall --host <host> --workspace . \
+  --query "这个项目如何做设置保存" --file dsh-plugin/client.js --scope all --limit 6 --json
+```
+
+`recall` 使用标准库对 scope、kind、tags、文本和证据做确定性匹配，不调用模型、不读取对话原文，只返回 active。每项带 scope/id/score/matched，便于追溯。
+
+### 冲突
+
+优先级：用户当前指令 > 用户明确给出的作用域约定 > 工作区 active > 用户 active。当前指令冲突时询问更新记忆还是仅本次忽略；两条 active 冲突时给出 supersede 建议，不静默删除。
+
+## B. 候选沉淀的触发点
+
+以下事件自动触发“是否需要沉淀”的判断，但除用户明确授权的例外外，只写 `proposed`：
+
+1. **明确记住**：用户说“记住/以后都/这个项目都……”时立即整理；scope 未说明时询问全局还是项目。
+2. **持久决策被确认**：用户确认长期偏好、项目约定、架构决策或验收结论后，在任务收尾判断是否有复用价值。
+3. **重复可靠证据**：同一稳定行为在不同任务或会话出现至少 2 次可靠证据；单次偶然选择不成为规则。
+4. **环境声明**：纯开发、无硬件、离线等事实立即写工作区 active；后续变化时建议替代旧事实。
+5. **交接/压缩前**：存在尚未沉淀的持久事实时先形成候选摘要；不写整段对话、临时工单或当前 bug 进度。
+6. **重复/过期/冲突**：形成编辑、合并或替代建议，不自动删除。
+
+候选在当前任务不打断收尾后集中呈现，每批包含文本、证据、置信度和建议 scope。用户逐条或批量 accept/edit/reject 后，才报告哪些已生效及存储位置。
+
+禁止后台扫描对话、自动把重复发言转正、保存原始 prompt、把临时任务状态写成长期记忆。
+
+## C. 合并与归档触发点
+
+以下情况触发 `memory audit`：启动预算不足、active 摘要过长、发现重复/近似重复、证据过期或用户主动整理。audit 只报告，不修改。
+
+`memory compact` 必须先向用户展示保留目标、待合并来源和替换文本，用户明确批准后才带 `--yes` 执行。目标条目更新，来源转为 `archived` 并保留审计链接；不得顺带批准其他 proposed。
+
+不按时间自动归档、不按对话轮数自动删除、不在会话结束时自动清理。空间不足时请求审核，不静默丢弃。
+
+## 条目结构
 
 ```json
 {
@@ -33,7 +86,7 @@ On DSH/Kimi, `memoryBootCharBudget` bounds the combined active user/workspace bo
   "kind": "habit",
   "text": "沟通使用中文，代码、命令和报错保留原文。",
   "detail": "不要翻译 stack trace；必要时给中文解释。",
-  "evidence": ["用户多次要求保留原文", "README 为中文"],
+  "evidence": ["用户多次要求保留原文"],
   "confidence": 0.9,
   "source": "conversation",
   "tags": ["language"],
@@ -43,142 +96,27 @@ On DSH/Kimi, `memoryBootCharBudget` bounds the combined active user/workspace bo
 }
 ```
 
-Kinds: `workflow`, `habit`, `preference`, `convention`, `environment`, `decision`, `fact`, `reminder`.
+kind：`workflow`、`habit`、`preference`、`convention`、`environment`、`decision`、`fact`、`reminder`。
 
-## Status machine
+## 适合与不适合保存
 
-```text
-propose ──accept──▶ active ──forget──▶ deleted
-   │                  │
-   ├──reject──▶ rejected
-   └──edit────▶ proposed
-```
+适合：稳定的沟通偏好、项目命令/风格、已验证架构决策、开发环境事实。不适合：秘密、原始对话、心理画像、一次性选择、重复条目、临时任务状态。
 
-- Inferred habit → `proposed` only.
-- Explicit “记住” → may be `active` after scope is confirmed.
-- User-stated environment fact → `active` immediately (request 4).
-- Promotion workspace → user always creates `proposed` at the user scope.
-
-## What to store
-
-Good:
-
-- “先给结论，再展开证据。”
-- “Python 项目用 4 空格；不引入第三方依赖。”
-- “这个工作区是纯开发环境，没有硬件；调试直接加日志。”
-- “我不喜欢在回复里重复我说过的话。”
-- “提交信息用中文，格式 `类型: 摘要`。”
-
-Bad:
-
-- Secrets, tokens, passwords, private keys, cookies, customer data.
-- A single accidental preference (“这次用英文”) turned into a global rule.
-- Unverifiable psychoanalysis (“用户有完美主义”).
-- Duplicated entries with different wording; dedupe or supersede.
-- Temporary task state (“正在修 bug #42”); use the task/plan, not memory.
-
-## Conflict rules
-
-1. The user's current instruction wins.
-2. If current instruction contradicts active memory, ask which to keep. Options: update memory / ignore memory this time / keep both with a scope note.
-3. If two active entries conflict, prefer the newer one and propose superseding the older; ask the user before deleting.
-4. If memory is stale (old project, changed stack), say so and offer `edit`/`forget`.
-
-## Habit harvest (request 1)
-
-### Evidence sources
-
-- Project files: indentation, line endings, naming, comment language, docs language, test layout.
-- Tooling: `.editorconfig`, Prettier/ESLint, Ruff, clang-format, CI, commit conventions.
-- Git history: commit language/style, branch naming, recent subjects.
-- Conversation: **only with explicit consent**. Default `scan` does not read transcripts.
-- User's own statements: the strongest evidence.
-
-### Procedure
-
-1. Say what you want to scan and why; ask consent if transcripts are involved.
-2. `scan --out .programmer-workflow/scan.json`.
-3. Read the scan, not the whole repo. Pick 3–8 candidates that are repeated and actionable.
-4. For each: text, evidence, confidence, suggested scope.
-5. Write `proposed`.
-6. Present a compact review; let the user accept/edit/reject.
-7. Report active entries and storage paths.
-
-### Heuristics
-
-- Repeated across files + config + commits → higher confidence.
-- One file or one session → low confidence, probably not a habit.
-- Contradictory evidence (mixed indentation) → do not propose a rule; propose “follow each file's existing style”.
-- Prefer behavioral rules over vague adjectives.
-- A habit should change future behavior; if it does not, it is trivia.
-
-## “Remember” (request 7)
-
-If the user says “记住…”:
-
-1. If scope is explicit, use it.
-2. If not, ask: user (global) vs workspace.
-3. If the statement is a clear instruction, write `active`; if it is your inference, write `proposed`.
-4. Restate: text, scope, id, how to remove.
-
-Examples:
-
-- “记住我不喜欢 emoji” → user, active, kind `preference`.
-- “记住这个项目用 pnpm” → workspace, active, kind `convention`.
-- “记住我刚才说的那个思路” → ambiguous; ask what exactly to store and which scope.
-
-## Environment facts (request 4)
-
-The workspace environment has two layers:
-
-- `.programmer-workflow/environment.json` — machine-readable cache written by
-  `env probe` (or by `boot` when the cache is missing): OS, shell, installed commands,
-  capture/clipboard tools and probe time. Recognition uses the model, not a local OCR engine.
-- one active workspace `environment` entry tagged `environment-probe` — a compact
-  summary used by `boot`. It is refreshed in place, never duplicated. `boot` filters it
-  out of the rendered block and prints the compact `ENVIRONMENT` line instead.
-
-Re-run `env probe` after installing/removing tools or changing shells; do not probe every
-turn. `env check <cmd>` is read-only and reports installed alternatives.
-
-When the user states:
-
-- pure development environment, no deployment;
-- no hardware / cannot connect a device;
-- sandboxed/offline machine;
-
-run:
+## 常用命令
 
 ```bash
-python "<skill>/scripts/companion.py" env set --host <host> --dev-only --no-hardware --reason "用户说明"
-```
-
-This writes an active workspace `environment` entry and prints the implications. Do not ask again in this workspace. If the user later says hardware is available, add a new entry and mark the old one superseded.
-
-## CLI
-
-```bash
-memory init --scope all
 memory show --scope all --status all
-memory propose --scope user --kind habit --text "..." --evidence "..." --confidence 0.8
+memory recall --scope all --query "设置保存" --file templates/settings.js
+memory propose --scope user --kind habit --text "..." --evidence "..."
 memory review --scope all
 memory accept <id> --scope user
+memory edit <id> --scope workspace --text "..."
 memory reject <id> --scope workspace
-memory edit <id> --scope user --text "..."
-memory forget <id> --scope user
 memory promote <workspace-id>
+memory audit --scope all
+memory compact --scope user --target <id> --sources <ids...> --text "..." --yes
+memory forget <id>
 memory status
 ```
 
-IDs are prefixed `u-` (user) or `w-` (workspace); prefixes are accepted if unambiguous.
-
-## Boot format
-
-`boot` prints a compact block with only active entries plus pending counts. If there is no memory, it says so. Do not dump the whole `MEMORY.md` into the chat unless the user asks.
-
-## Privacy
-
-- Memory is local; never upload it.
-- Do not store full conversation transcripts in memory.
-- When quoting evidence, use short excerpts and redact names/secrets.
-- Offer export/delete when the user asks what is stored.
+隐私：记忆只保存在本机，证据引用短摘录并脱敏；用户要求查看、导出或删除时提供对应命令。

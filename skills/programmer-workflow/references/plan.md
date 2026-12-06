@@ -1,99 +1,66 @@
-# Plan mode — write the plan, wait, then execute
+# Plan 与 Full authority
 
-Plan review is a **plugin workflow policy**, not the host's permission system.
-The host decides whether the session can edit files or run commands; this skill
-only decides whether it should write a reviewable plan first.
+Plan 是审核门，不是宿主权限系统。宿主决定能否编辑或执行，插件只决定普通工作是否需要先提交计划。
 
-## Workflow mode
+## 两种模式
 
-`workflowMode` is a per-host enum:
-
-| Value | What the agent does |
+| 值 | 行为 |
 |---|---|
-| `plan` (default) | Ordinary runs need approval. Do not edit or run project commands while planning; inspect evidence, write `plan.md` or `plan.html`, summarize it, and wait for `执行`. After approval use `run --yes`. |
-| `full-authority` | Ordinary runs do not need per-command approval. Use `run --full-authority`. Still confirm destructive operations, credentials, publishing, deletion, and anything that leaves the workspace. |
+| `plan`（默认） | 生成 `plan.md` 或 `plan.html`，等待用户批准；批准后普通运行使用 `run --yes` |
+| `full-authority` | 普通运行使用 `run --full-authority`；破坏性、凭据、发布、删除和越界操作仍需确认 |
 
-`--yes` and `--full-authority` are mutually exclusive. Obvious destructive
-commands are blocked in both modes. The setting does **not** change DSH/Kimi/
-CodeBuddy permissions; a host Plan/read-only/sandbox restriction still wins.
-Legacy `requireRunConsent=false` is not a promotion to full authority; an old
-config without `workflowMode` loads as `plan`.
+`--yes` 与 `--full-authority` 互斥。旧 `requireRunConsent=false` 不提升为 full-authority。两种模式都不能绕过宿主 Plan/read-only/sandbox。
 
-If the user has not chosen a mode and the host has no reliable mode API, ask once:
-`这次用 Plan 模式还是 Full authority？` Do not claim the page detected the host
-mode, and do not infer Full authority from a vague “继续”.
+## 何时生成计划
 
-## When to generate a plan
+- 用户要求先给方案；
+- 修改跨多个文件、迁移、依赖或外部系统；
+- 不能通过单次 revert 撤销；
+- 范围、凭据、数据位置或测试策略不确定。
 
-Generate a plan when any of these is true:
+单文件拼写修正、只读查询或 Full authority 下已明确的小修复可直接进行。
 
-- `workflowMode=plan`, or the host is in Plan/read-only;
-- the user asks “先给方案 / 计划 / 怎么做”;
-- the change spans multiple files, a migration, a dependency, or an external system;
-- the change cannot be undone with a single revert;
-- the agent is unsure about scope, credentials, data location, or test strategy.
+## 工作流
 
-Skip the plan for a one-file typo, a read-only lookup, or an explicitly approved
-small fix in Full authority.
+1. 先读取证据和当前 git 状态。
+2. 将计划写入宿主指定位置；插件默认计划规范可放 `.programmer-workflow/plan.json`。
+3. 渲染：
 
-## Workflow
+   ```bash
+   python "<skill>/scripts/companion.py" plan --host <host> --spec .programmer-workflow/plan.json --format md
+   # 或 --format html；省略时使用设置中的 planFormat
+   ```
 
-1. Gather evidence first: `map`, manifests, entry points, tests, current git state.
-2. Write a plan spec to `.programmer-workflow/plan.json` (inside the workspace).
-3. Render:
-   - Markdown (default): `plan --spec .programmer-workflow/plan.json --format md`
-   - HTML: `plan --spec .programmer-workflow/plan.json --format html`
-   - Or omit `--format` to use the Settings value `planFormat`.
-4. The output is `plan.md` or `plan.html` at the workspace root unless `--out` says otherwise.
-5. Show the absolute path and a 3–5 line summary. Ask one approval question:
-   - `执行（推荐）`
-   - `修改：...`
-   - `取消`
-6. Do not run project commands or edit source while waiting.
-7. On `执行`, execute the plan in order. Re-check each command's effect; stop and
-   ask if reality diverges. In `plan` mode use `run --yes` after approval.
-8. In `full-authority`, use `run --full-authority` for routine commands; omit both
-   flags only when you intentionally want the CLI's interactive consent prompt.
+4. 默认输出工作区根目录 `plan.md` / `plan.html`，也可用 `--out` 指定工作区内路径。
+5. 等待用户明确批准；批准前不修改源码、不运行项目命令。
+6. 批准后按计划执行并逐项核对；现实与计划不一致时停止并重新确认。
+7. `plan` 使用 `run --yes`，`full-authority` 使用 `run --full-authority`；需要交互确认时可有意省略两者。
 
-## Plan spec
+## 计划规范
 
 ```json
 {
-  "title": "short title",
-  "goal": "one sentence",
-  "context": "evidence and constraints",
+  "title": "短标题",
+  "goal": "可观察结果",
+  "context": "证据与约束",
   "mode": "Plan mode / 待审核",
-  "assumptions": ["..."],
+  "assumptions": ["假设"],
   "steps": [
     {
-      "title": "step title",
-      "change": "files or behavior changed",
-      "command": "exact command, optional",
-      "why": "why this step is needed",
+      "title": "步骤",
+      "change": "修改内容",
+      "command": "可选命令",
+      "why": "原因",
       "risk": "low|medium|high",
-      "verify": "how to know it worked"
+      "verify": "验证方式"
     }
   ],
-  "verification": ["test or check"],
-  "rollback": "how to undo",
-  "questions": ["only real blockers"]
+  "verification": ["检查"],
+  "rollback": "回退方式",
+  "questions": ["真正的阻塞问题"]
 }
 ```
 
-`steps` is required. Keep it to 24 steps. A plan is a snapshot; regenerate it
-after the user changes scope.
+`steps` 必填，最多 24 步。用户改变范围后重新生成，不沿用旧计划。
 
-## Format choice
-
-- `plan.md`: best for CodeBuddy, Kimi Code, git review, and copy into a PR.
-- `plan.html`: best for visual review; has checkboxes, copy buttons, and a clear
-  “回复执行” gate. It is still only a review artifact — it cannot approve itself.
-
-## Host notes
-
-- **CodeBuddy**: project-level `.codebuddy/skills` + `CODEBUDDY.md`; put `plan.md`
-  at the project root so CodeBuddy's plan review flow sees it.
-- **Kimi Code**: plugin install; plan file at the project root; use the same
-  `planFormat` setting.
-- **DeepSeek Harness**: Plan mode / Full authority is chosen by the host. The
-  Settings page only explains the plugin behavior; it does not grant authority.
+Markdown 适合 git 评审；HTML 适合可视化复核，但 HTML 不能自行批准执行。DSH/Kimi 的宿主 Plan 权限始终优先于本文件。

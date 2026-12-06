@@ -60,11 +60,43 @@ class ManifestTests(unittest.TestCase):
         self.assertLessEqual(len(meta["description"]), 500, "DSH catalog description must fit 500 chars")
         for name in (
             "SKILL.md", "references/ask.md", "references/memory.md", "references/satisfaction.md",
-            "references/debugging.md", "references/docs.md", "references/prototype.md",
+            "references/context.md", "references/plan.md", "references/prompt-coach.md",
             "references/hosts.md", "references/safety.md",
             "scripts/companion.py", "templates/docs.html", "templates/prototype.html",
         ):
             self.assertTrue((SKILL / name).exists(), name)
+        for role in (
+            "programmer-leader", "programmer-code-editor", "programmer-docs-editor",
+            "programmer-prototype-designer", "programmer-reviewer",
+        ):
+            role_root = ROOT / "skills" / role
+            meta = read_frontmatter(role_root / "SKILL.md")
+            self.assertEqual(meta["name"], role)
+            self.assertLessEqual(len(meta["description"]), 500)
+        self.assertTrue((ROOT / "skills" / "programmer-leader" / "references" / "orchestration.md").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-code-editor" / "references" / "debugging.md").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-docs-editor" / "references" / "docs.md").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-prototype-designer" / "references" / "prototype.md").is_file())
+
+    def test_general_protocol_has_unique_ownership_and_no_question_cap(self) -> None:
+        general = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        ask = (SKILL / "references" / "ask.md").read_text(encoding="utf-8")
+        self.assertIn("不设轮内数量上限", general)
+        self.assertIn("轮内问题数量不设上限", ask)
+        self.assertIn("同一轮的一份完整文本问卷", ask)
+        self.assertNotIn("At most 3", ask)
+        self.assertNotIn("最多 3 个问题", ask)
+        self.assertIn("插件功能", general)
+        self.assertNotIn("## 1.6 Adaptive", general)
+        code = (ROOT / "skills" / "programmer-code-editor" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("调试是代码实现闭环的一部分", code)
+        self.assertIn("确定性单线路借鉴函数式思维", code)
+        self.assertIn("底层资源保持直接清晰", code)
+        self.assertIn("可维护性优先于个人风格", code)
+        for name in ("leader.md", "executor.md", "complex-executor.md"):
+            self.assertTrue((ROOT / "agents" / name).is_file())
+        for name in ("code-worker.md", "docs-worker.md", "reviewer.md"):
+            self.assertFalse((ROOT / "agents" / name).exists())
 
     def test_orchestration_documentation_commands_include_host(self) -> None:
         for path in (ROOT / "skills").rglob("*.md"):
@@ -207,7 +239,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('"./client"', json.dumps(pkg["exports"]))
         self.assertIn("dsh-plugin/**", pkg["files"])
         self.assertIn("skills/**", pkg["files"])
-        for name in ("programmer-workflow", "programmer-code-editor", "programmer-docs-editor"):
+        for name in ("programmer-workflow", "programmer-leader", "programmer-code-editor", "programmer-docs-editor", "programmer-prototype-designer", "programmer-reviewer"):
             self.assertTrue((ROOT / "skills" / name / "SKILL.md").is_file())
         self.assertIn("commands/**", pkg["files"])
         self.assertIn("Open-Settings.vbs", pkg["files"])
@@ -216,6 +248,10 @@ class ManifestTests(unittest.TestCase):
         client = (ROOT / "dsh-plugin" / "client.js").read_text(encoding="utf-8")
         self.assertIn("sidebar.footer.action", client)
         self.assertIn("BalanceChip", client)
+        self.assertIn("max-width:300px", client)
+        self.assertIn("@container (max-width: 300px)", client)
+        self.assertIn("@container (max-width: 220px)", client)
+        self.assertIn("box-sizing:border-box", client)
         self.assertIn("screenshotEnabled", client)
         host = (ROOT / "dsh-plugin" / "index.js").read_text(encoding="utf-8")
         self.assertIn("/programmer-workflow/balance", host)
@@ -258,36 +294,52 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("不会自动派发或切换", settings_html)
         self.assertIn("data-role-provider-hint", settings_js)
         self.assertIn("providerOnKimi", client)
+        for text in (settings_js, client):
+            self.assertIn("例如 kimi-code/k3.1-pro", text)
+            self.assertIn("例如 deepseek-flash", text)
+            self.assertIn("最终语义评审也使用该路由", text)
+            self.assertIn("roleFieldPlaceholder", text)
+        guide = (SKILL / "templates" / "model-guide.html").read_text(encoding="utf-8")
+        for alias in ("kimi-code/k3", "kimi-code/k3.1-pro", "kimi-code/k3.1-pro-highspeed", "kimi-code/k3-256k", "kimi-code/kimi-for-coding", "kimi-code/kimi-for-coding-highspeed"):
+            self.assertIn(alias, guide)
+        self.assertIn("deepseek-official", guide)
+        self.assertIn("deepseek-account", guide)
+        self.assertIn("不是稳定的 alias", guide)
+        self.assertIn("data-model-guide-link", settings_html)
+        self.assertIn('class="pwf-btn pwf-model-guide"', settings_html)
+        self.assertIn("window.location.assign('/model-guide?host=' + encodeURIComponent(state.host))", settings_js)
+        self.assertIn("window.location.assign('/programmer-workflow/model-guide?host=' + host)", client)
+        self.assertIn("pwf-model-guide", client)
         # The Kimi page must not present a DSH memory import entry.
         settings_py = (SKILL / "scripts" / "lib" / "settings.py").read_text(encoding="utf-8")
         self.assertIn("DSH 记忆不跨宿主", settings_py)
         self.assertNotIn("DSH 旧记忆", settings_html)
 
     def test_orchestration_default_and_off_mode_guidance(self) -> None:
-        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-        reference = (SKILL / "references" / "orchestration.md").read_text(encoding="utf-8")
+        leader = (ROOT / "skills" / "programmer-leader")
+        skill = (leader / "SKILL.md").read_text(encoding="utf-8")
+        reference = (leader / "references" / "orchestration.md").read_text(encoding="utf-8")
         for text in (skill, reference):
             self.assertIn("agentOrchestrationMode", text)
-            self.assertIn("defaults to `adaptive`", text)
-        self.assertIn("do not silently enable it", skill)
-        self.assertIn("Do not raise this for simple/low-coupling work", skill)
-        self.assertIn("## When orchestration is off", reference)
-        self.assertIn("**Pros**", reference)
-        self.assertIn("**Cons**", reference)
-        self.assertIn("do not edit `config.json` by hand", reference)
-        # The default is adaptive in both the Python CLI and the DSH surfaces.
+            self.assertIn("routine", text)
+            self.assertIn("complex", text)
+        self.assertIn("不创建独立 Router", skill)
+        self.assertIn("off", reference)
+        self.assertIn("不创建工单", reference)
+        self.assertIn("不得替用户改配置", reference)
         common_py = (SKILL / "scripts" / "lib" / "common.py").read_text(encoding="utf-8")
         self.assertIn('"agentOrchestrationMode": "adaptive"', common_py)
+        self.assertIn('("lead", "routine", "complex")', common_py)
         host = (ROOT / "dsh-plugin" / "index.js").read_text(encoding="utf-8")
         self.assertIn("agentOrchestrationMode: 'adaptive'", host)
         client = (ROOT / "dsh-plugin" / "client.js").read_text(encoding="utf-8")
         self.assertIn("agentOrchestrationMode: 'adaptive'", client)
-        # Both settings surfaces state the trade-offs and the off-mode behavior.
         settings_html = (SKILL / "templates" / "settings.html").read_text(encoding="utf-8")
         for text in (client, settings_html):
             self.assertIn("token 成本更高", text)
             self.assertIn("简单任务仍直接处理", text)
             self.assertIn("不会静默开启", text)
+            self.assertIn("code/docs/prototype/reviewer", text)
 
     def test_kimi_settings_surface(self) -> None:
         manifest = json.loads((ROOT / "kimi.plugin.json").read_text(encoding="utf-8"))
@@ -313,7 +365,7 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("~/.kimi-code/skills", text)
 
         templates = SKILL / "templates"
-        for name in ("settings.html", "settings.css", "settings.js"):
+        for name in ("settings.html", "settings.css", "settings.js", "model-guide.html", "model-guide.css", "model-guide.js"):
             self.assertTrue((templates / name).is_file(), name)
 
         html = (templates / "settings.html").read_text(encoding="utf-8")
@@ -342,6 +394,9 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("aria-checked", script)
         self.assertIn("未保存修改", script)
         self.assertIn("enabled ? 'adaptive' : 'off'", script)
+        self.assertIn("event.preventDefault()", script)
+        self.assertIn("window.history.replaceState", script)
+        self.assertIn("encodeURIComponent(state.token)", script)
         self.assertNotIn("eval(", script)
         self.assertNotIn("document.write", script)
         self.assertNotIn("innerHTML", script)
@@ -407,7 +462,7 @@ class ManifestTests(unittest.TestCase):
             text = agents.read_text(encoding="utf-8")
             self.assertIn("中文标题", text)
             self.assertEqual(text.count("<!-- programmer-workflow:start -->"), 1)
-            for name in ("programmer-workflow", "programmer-code-editor", "programmer-docs-editor"):
+            for name in ("programmer-workflow", "programmer-leader", "programmer-code-editor", "programmer-docs-editor", "programmer-prototype-designer", "programmer-reviewer"):
                 self.assertTrue((tmp / ".agents" / "skills" / name / "SKILL.md").is_file())
             uninstall = subprocess.run(
                 [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "install.ps1"),

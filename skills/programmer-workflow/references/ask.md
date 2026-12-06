@@ -1,140 +1,78 @@
-# Ask protocol — options plus free-form
+# 完整问询协议 · 一轮问全，不遗漏
 
-Use this whenever the user must decide, approve, or disambiguate. The goal is a decision, not an interview.
+需要用户决定、批准或澄清时使用本协议。目标是完整地理清需求，不是采访用户，也不是适配工具而删减问题。
 
-## Decide vs ask
+## 先查证，再提问
 
-Ask only when the answer changes what you do next. Decide yourself when:
+以下情况自行决定：
 
-- the choice is low-impact and reversible;
-- the user already stated a preference (active memory or current message);
-- one option is clearly safer and the user asked you to handle it.
+- 影响小且可逆；
+- 用户当前消息或 active 记忆已经明确；
+- 代码、配置、测试或文档能给出答案；
+- 用户授权你处理且有明显更安全的方案。
 
-Ask when:
+以下情况必须询问：
 
-- scope is ambiguous (user vs workspace memory, whole repo vs subdir);
-- a change is destructive or runs code;
-- two approaches have materially different cost/risk;
-- the user is vague about the goal or aesthetic direction;
-- you are about to override active memory because the current instruction conflicts.
+- 目标、范围、输入输出、异常或验收存在关键歧义；
+- 不同方案有实质成本、兼容或风险差异；
+- 破坏性、不可逆或超出当前权限的操作；
+- 当前指令与 active 记忆冲突；
+- 反复修改被否定，继续行动会变成猜测。
 
-## Shape
+## 一轮完整问卷
 
-- One decision per question. At most 3 questions per turn.
-- 2–4 concrete options. Each option gets a one-line consequence.
-- Put the recommended option first and append `（推荐）`.
-- Always allow free-form: `其他（我来说明）`.
-- Do not use “是否继续？” when there is a real trade-off; name the trade-off.
-- After the answer: `已按「X」处理；下一步 Y。`
+**轮内问题数量不设上限。** 把所有会影响实现、验收或风险且无法自行确认的问题一次列全。
 
-## Host mapping
+- 每题只做一个决定，不把多个独立选择塞在一句话里。
+- 按“目标与场景 / 当前与期望行为 / 输入输出 / 边界异常 / 兼容与非目标 / UI 与交互 / 验收”分组。
+- 每题提供 2–4 个具体选项和一行影响，推荐项放首位并标“（推荐）”。
+- 每题允许自由回答“其他（我来说明）”；多选题明确标注。
+- 可以提供“全部按推荐项”的快捷回答，减少用户输入。
+- 简单明确任务不提问；后续只问新证据或回答引出的新关键分歧，不重复已答内容。
 
-| Host | Preferred mechanism | Notes |
-|---|---|---|
-| DSH | `ask_user_question` tool with `questions[].options[]` | Options are `label` + `description`; the user can still answer freely |
-| Claude Code | `AskUserQuestion` tool | Supports multi-select; keep labels short |
-| Kimi Code | Use the host's structured question/confirmation UI if available | Otherwise numbered list in chat |
-| Cursor | Numbered list in chat | No stable structured question tool to rely on |
-| Codex | Numbered list in chat | Use the host's prompt mechanism if one is available |
-| Generic | Numbered list + “其他” | Always make it copy-paste friendly |
+## 宿主容量不足时
 
-If a host tool rejects more than N questions or options, split into two turns rather than dropping the free-form option.
+优先使用宿主结构化提问工具。若完整问卷超过该工具单次容量，**改用同一轮的一份完整文本问卷**，不要拆成多轮，也不要丢弃问题。
 
-## Text fallback
+文本格式：
 
 ```text
-我需要你定一下：<一句话问题>
+我需要一次确认以下事项；可按编号回答，也可回复“全部按推荐项”。
 
-1. <选项 A>（推荐）— <代价/收益>
-2. <选项 B> — <代价/收益>
-3. <选项 C> — <代价/收益>
-其他：直接说你想要的方式。
+【目标与行为】
+1. <问题>
+   A. <选项>（推荐）— <影响>
+   B. <选项> — <影响>
+   其他：请说明。
 
-你选哪个？
+【边界与验收】
+2. <问题>
+   A. ...
+   B. ...
+   其他：请说明。
 ```
 
-For approvals:
+收到回答后用一句话复述决定和下一步。自由回答不能被解释为对其他选项的同意。
 
-```text
-<变更摘要，2–3 行>
-1. 通过（推荐）— 我继续下一步
-2. 只改其中一条 — 你指出编号
-3. 先不执行 — 我保留方案
-其他：告诉我怎么调。
-```
+## 代码功能修改需求卡
 
-## Scenario templates
+复杂代码需求至少把以下信息列全；已从代码确认的填入“已知”，只询问空缺：
 
-### Memory scope (request 7)
+- 用户和使用场景、当前行为、期望行为；
+- 输入、输出、状态变化、边界和异常；
+- 必须保持的接口、数据、兼容行为和非目标；
+- 是否涉及 UI、平台、视口、布局和交互；
+- 测试环境、验收用例、必须通过的命令和真实验证场景。
 
-```text
-这条要记到哪一层？
+## 卡住后的问询
 
-1. 用户记忆（全局，推荐）— 以后所有工作区都遵守
-2. 工作区记忆 — 只在这个项目里生效
-其他：你描述使用范围。
-```
+先给“目标/已尝试/仍未知”三行，再一次性问清：正确结果、验收标准、必须保留项、最小复现和可选方向。用户无法回答时，不由用户凭空定义行业方案，而是提供 2–4 个常见做法及推荐。
 
-If the user says “remember” but the statement is project-specific (“这个仓库用 pnpm”), recommend workspace. If it is about communication (“先给结论”), recommend user.
+## 反模式
 
-### Habit approval (request 1)
-
-First ask how to review:
-
-```text
-我根据最近的文件和对话归纳了 5 条习惯。你想怎么处理？
-
-1. 逐条审核（推荐）— 我一次列出，你保留/修改/删除
-2. 全部保留 — 我直接写入生效记忆
-3. 全部不保留 — 只保留扫描报告，不写记忆
-4. 稍后 — 先不动
-其他：告诉我保留哪几条。
-```
-
-If逐条: show a compact numbered table with evidence and confidence, then ask the user to reply with keep/change/delete numbers. Do not write active until they answer.
-
-### Debug option (request 3)
-
-```text
-这个 bug 已经试了 2 次还没修好。下一步怎么走？
-
-1. 加最小日志 + 自动运行 + 分诊（推荐）— 需要你批准运行命令
-2. 只加日志，不自动运行 — 我给你命令，你本地跑
-3. 先静态分析/最小复现 — 不改代码，先缩小范围
-4. 需要实机/硬件 — 我列操作清单，你回传结果
-其他：你指定方向。
-```
-
-### Docs scope (request 5)
-
-```text
-这次总结覆盖多大范围？
-
-1. 整个工作区（推荐）— 架构与功能都出
-2. 只总结一个子目录/模块 — 你指定路径
-3. 只出架构，不出功能 — 先看结构
-其他：描述范围。
-```
-
-### Prototype direction (request 6)
-
-```text
-我先做 2–3 个方向的原型，你想先看哪种差异？
-
-1. 信息密度：指挥台 vs 纸感工作台（推荐）
-2. 品牌气质：克制内部工具 vs 有辨识度的产品
-3. 平台：桌面优先 vs 移动优先
-其他：描述你想要的风格或参考。
-```
-
-If the user already gave a style reference, skip this and state your interpretation.
-
-## Anti-patterns
-
-- Ten questions in one turn.
-- “可以吗？” with no consequence.
-- Options that are synonyms (“方案 A / 方案 A'”).
-- Hiding the recommendation to appear neutral.
-- Asking for permission to add logging in a workspace the user already declared dev-only/no-hardware.
-- Asking scope when the user explicitly said “用户记忆” or “这个项目”.
-- Treating a free-form answer as consent to a different option.
+- 为符合工具上限而漏问；
+- 连续多轮每次只问一个问题；
+- 重复询问代码或用户已经回答的事实；
+- 只有“可以吗/是否继续”而没有实际选择；
+- 把 Plan 批准或危险操作确认当作需求问卷；
+- 给用户一份没有推荐、没有自由回答、无法按编号回答的长问题清单。

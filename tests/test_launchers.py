@@ -27,6 +27,7 @@ class SettingsLauncherTests(unittest.TestCase):
 
     def test_missing_server_runs_existing_settings_command(self) -> None:
         with mock.patch.object(launcher, "server_ready", return_value=False), \
+             mock.patch.object(launcher.hook, "_discover_server", return_value=None), \
              mock.patch.object(launcher.subprocess, "call", return_value=0) as call:
             self.assertEqual(launcher.main(), 0)
         command = call.call_args[0][0]
@@ -35,8 +36,17 @@ class SettingsLauncherTests(unittest.TestCase):
         self.assertIn("settings", command)
         self.assertIn("--open", command)
         self.assertEqual(command[command.index("--host") + 1], "kimi")
-        self.assertEqual(command[command.index("--port") + 1], "8765")
+        self.assertEqual(command[command.index("--port") + 1], "0")
         self.assertEqual(command[command.index("--workspace") + 1], str(ROOT))
+
+    def test_discovered_random_server_opens_without_spawning(self) -> None:
+        with mock.patch.object(launcher, "server_ready", return_value=False), \
+             mock.patch.object(launcher.hook, "_discover_server", return_value=9123), \
+             mock.patch.object(launcher.webbrowser, "open", return_value=True) as open_browser, \
+             mock.patch.object(launcher.subprocess, "call") as call:
+            self.assertEqual(launcher.main(), 0)
+        open_browser.assert_called_once_with("http://127.0.0.1:9123/quick?host=kimi")
+        call.assert_not_called()
 
     def test_existing_server_browser_failure_is_visible(self) -> None:
         with mock.patch.object(launcher, "server_ready", return_value=True), \
@@ -49,12 +59,9 @@ class SettingsLauncherTests(unittest.TestCase):
         sh = (ROOT / "Open-Settings.sh").read_text(encoding="utf-8")
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         self.assertIn('Array("py -3", "python", "python3")', vbs)
-        self.assertIn("QuickReady", vbs)
-        self.assertIn("WinHttp.WinHttpRequest.5.1", vbs)
-        self.assertIn("http.SetTimeouts 500, 500, 300, 500", vbs)
-        self.assertIn("http.Option(6) = False", vbs)
-        self.assertNotIn("MSXML2.XMLHTTP", vbs)
-        self.assertIn("--port 8765", vbs)
+        self.assertIn("kimi_open_settings.py", vbs)
+        self.assertNotIn("QuickReady", vbs)
+        self.assertNotIn("--port 8765", vbs)
         self.assertIn("py -3", cmd)
         self.assertIn("python3", cmd)
         self.assertIn("kimi_open_settings.py", cmd)

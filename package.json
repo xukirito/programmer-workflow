@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-programmer-workflow",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Programmer Workflow for DeepSeek Harness: per-host memory, workflow gates, environment preflight, screenshot/model vision, balance and migration.",
   "type": "module",
   "license": "MIT",

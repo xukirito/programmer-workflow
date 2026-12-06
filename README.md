@@ -8,12 +8,12 @@
 Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带日志的调试闭环、离线工程文档
 和设计原型。
 
-[![version](https://img.shields.io/badge/version-0.2.0--preview-orange)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.2.1--preview-orange)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#适配情况)
 
-> **当前是 v0.2.0 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.0.md](docs/Release-Notes-0.2.0.md)。
+> **当前是 v0.2.1 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.1.md](docs/Release-Notes-0.2.1.md)。
 > 配置字段、HTML 评审契约、DSH Client bundle 和迁移脚本仍可能调整；
 > 不建议直接用于不可回滚的生产操作。真实宿主的迁移尚未由本插件验证，
 > 详见[适配情况](#适配情况)与 [docs/Migration.html](docs/Migration.html)。
@@ -23,20 +23,19 @@ Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带
 长对话里，Agent 经常忘记三件事：用户已经确认过的规则、上一轮为什么卡住、以及这个工程到底长什么样。
 Programmer Workflow 把这些状态放到对话之外：
 
-- **记忆有审批门**：推断出的习惯先进入 `proposed`，用户确认后才变成 `active`；不会静默生效。DSH/Kimi 启动加载有字符预算，重复记忆先审核再合并归档。
-- **按需专家编排**：默认 `adaptive`（设置里的“启用 Agent 编排”默认开启），简单任务直接处理；只有复杂且可分离的任务才由主 Agent 带领程序修改、文档编辑专家，最小上下文传递、一次语义评审和有界升级。Worker/Reviewer 模型路由可配置。`off` 时遇到复杂需求只提示可开启及优缺点，不会静默开启；`always` 让复杂任务始终编排（简单任务仍直接处理）。
-- **同文件写入互斥**：多个 Worker 修改同一文件时按队列串行取锁，后写者基于前写者最新哈希继续，并经过回归与集成测试，避免旧快照覆盖。
+- **记忆有完整生命周期**：启动只读 active，新任务按需 `memory recall`；明确记住、持久决策、重复证据和交接前形成候选，推断只进 `proposed`。合并归档必须审核，不按时间自动删除。
+- **三类 Agent + 动态专家**：只有 `lead/routine/complex` 三类；Leader 汇总需求和交付，普通/复杂执行可并行，按工单加载代码、文档、原型或评审 Skill。旧五角色配置自动迁移；简单任务仍直接处理，同文件按队列和哈希串行。
 - **工程摘要快速接手**：架构、功能、硬件、协议、SDK/API 专题带证据哈希；启动只读短索引，验证后只更新受影响专题。
 - **可选话术提示**：长输入先由本地检查缺失要素，用户自行优化或按原文继续；不自动改写、不保存原文。
 - **先计划再执行**：`workflowMode=plan` 时先生成 `plan.md` / `plan.html`，用户回复“执行”后才动项目；
   `full-authority` 只跳过例行批准，破坏性操作仍然确认。
-- **卡住时给选择**：连续失败后不再瞎试，而是给出“行业做法 / 加日志定位 / 重述需求 / 缩小范围”四个方向。
+- **完整问询与卡住升级**：复杂需求一轮问全，不设轮内问题上限；结构化工具容量不足时使用同一轮文本问卷。重复说“修改不对/方向错了”等计入失败，达到阈值后停止同方向试错并给出方向选择。
 - **调试可回溯**：统一加带 ticket 的日志、捕获输出、生成 `TRIAGE.md`，一次只验证一个假设。
 - **环境不重复试错**：首次 `env probe` 把本机 OS、shell 和已安装命令写入工作区缓存；`run` 在真正执行前检查，
   缺失时直接给替代，跨系统只输出目标命令。
 - **截图交给大模型识别**：`/screenshot` 或 `/截图` 捕获指定软件或屏幕并复制 PNG；
   Agent 用大模型自身的视觉能力读取文字，不调用 Windows OCR 或 Tesseract。
-- **DSH 余额一眼可见**：左下角账号栏上方显示当前账号余额，点击刷新，关闭时不发起请求。
+- **DSH 余额与真实用量**：两行显示官方余额、今日/近7日 tokens；悬停/聚焦查看钱包和请求数，主卡跳转官方完整用量，独立按钮刷新。用量来自本机会话记录，缓存只有计数，关闭时不扫描。
 - **文档和原型可评审**：`Architecture.html`、`Features.html`、`Prototype.html` 都是离线单文件 HTML，
   可以在浏览器里筛选、标注、导出评审 JSON，再回到对话。
 
@@ -46,8 +45,8 @@ Programmer Workflow 把这些状态放到对话之外：
 
 | 能力 | 入口 | 产出 |
 |---|---|---|
-| 用户 / 工作区记忆 | `memory`、`boot`、`remember` 命令或对话触发 | `memory/MEMORY.md` + `memory.json`；`audit/compact` 审核整理 |
-| 自适应专家编排 | DSH/Kimi 设置 `agentOrchestrationMode`；`orchestration` CLI | 工单、同文件锁、结果证据、一次评审与交接摘要 |
+| 用户 / 工作区记忆 | `memory`、`memory recall`、`boot`、`remember` 或任务事件触发 | `memory/MEMORY.md` + `memory.json`；候选审核、`audit/compact` 归档 |
+| 三类 Agent 与动态专家 | DSH/Kimi 设置 `agentOrchestrationMode`；`orchestration` CLI | lead/routine/complex 工单、专业 Skill、同文件锁、一次评审 |
 | 工程上下文摘要 | `context init/upsert/check/affected` | `context/INDEX.md` + 架构/功能/集成专题与证据哈希 |
 | 长输入话术提示 | DSH/Kimi 设置 `promptCoachEnabled` | 本地优化方向；用户修改或按原文继续 |
 | Plan / Full authority | 设置页 `workflowMode`、`plan` 命令 | `plan.md` 或 `plan.html` |
@@ -55,7 +54,7 @@ Programmer Workflow 把这些状态放到对话之外：
 | 调试与日志分诊 | `run`、`triage`、`env check` | `debug-logs/<label>/combined.log`、`TRIAGE.md` |
 | 环境预检与缓存 | `env probe`、`env check`、`boot` | `.programmer-workflow/environment.json` + 工作区记忆 |
 | 截图 / 大模型识别 / 剪贴板 | `/screenshot`（DSH 直命令）、`/截图`（Kimi/对话触发）、`screenshot` 命令 | 截图 PNG + 剪贴板图片 + 模型识别文本 |
-| DSH 左下角余额 | 设置 → 余额显示 | 账号栏上方余额条 + 刷新间隔 |
+| DSH 余额与用量 | 设置 → 余额显示 | 两行账户卡 + 悬停摘要 + 官方用量跳转 + 增量计数缓存 |
 | 架构 / 功能文档 | `docs` 命令或“总结架构” | `docs/Architecture.html`、`docs/Features.html` |
 | UI / 美术 / 模型原型 | `prototype` 命令或“先做个原型” | `Prototype.html` |
 | 插件 / 运行数据迁移 | DSH 设置页、`migrate-plugin` 命令 | 迁移脚本、回滚脚本、状态与校验 |
@@ -351,6 +350,11 @@ Kimi / CodeBuddy：使用 `/programmer-workflow:settings`；若命令没有启�
 重新运行 `settings` 命令并用它打印的完整 URL 打开；token 在 URL 的 `#token=` 片段里，
 只接受 `X-Programmer-Workflow-Token` 请求头。服务只监听 `127.0.0.1`，不要改成 `0.0.0.0`。
 
+**Kimi 新安装后开关保存又关闭 / config.json 没变化**
+设置服务会校验插件、API 协议、宿主和配置根指纹；固定 `8765` 上是旧版或其他配置根时不再误复用，
+启动器会在随机端口打开正确实例。保存成功后页面显示实际 `configPath` 并做读回校验。
+请核对页面路径与你要检查的文件一致；不要删除现有配置或让多个 Kimi 进程共用错误服务。
+
 **`doctor` 说找不到 Python**
 安装 Python 3.8+ 并确保 `python` 在 PATH 中；DSH 桌面版自带运行时不能直接当系统 `python` 用。
 没有 Python 时仍可使用 Skill 的文本协议，但不要声称命令已执行。
@@ -373,11 +377,17 @@ Kimi 还要求 `kimiMigrationTools` 目录同时含迁移与回滚脚本。本�
 ## 仓库结构
 
 ```text
-skills/programmer-workflow/     可安装的 Skill：SKILL.md、references/、scripts/、templates/
+skills/programmer-workflow/     全员总则：SKILL.md、通用 references/、共享 scripts/templates/
+skills/programmer-leader/       Leader 专家与编排协议
+skills/programmer-code-editor/  代码、日志分诊、回归与回退
+skills/programmer-docs-editor/  文档专家与 Architecture/Features
+skills/programmer-prototype-designer/ 原型专家
+skills/programmer-reviewer/     只读语义评审
+agents/                         leader / executor / complex-executor 绑定
   scripts/lib/config.py         严格校验、合并保存、恢复默认、原子写入
   scripts/lib/settings.py       本地设置页状态与 127.0.0.1 HTTP API
   templates/settings.*          本地设置页 HTML / CSS / JS（无 CDN、无 React）
-dsh-plugin/                     DSH Host/Client 组合包：设置页、迁移 UI、内置迁移工具
+dsh-plugin/                     DSH Host/Client：设置、余额/用量、迁移 UI、内置迁移工具
 commands/                       Kimi / Claude 斜杠命令（含 settings.md）
 kimi.plugin.json                Kimi 插件清单
 .claude-plugin/                 Claude Code 插件清单
@@ -409,7 +419,7 @@ Windows 上如果 `pwsh` 不可用，用系统自带的 `powershell`；安装器
 
 ## 版本与发布
 
-- 当前：`v0.2.0` 测试版，**未创建 GitHub Release / Tag**。
+- 当前：`v0.2.1` 测试版，**未创建 GitHub Release / Tag**。
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)。
 - 维护者发布步骤：[docs/GitHub-Publish.md](docs/GitHub-Publish.md)。
 - 发布前至少需要：全部测试通过、迁移在真实数据上验证、README 适配矩阵更新、确认没有个人路径/凭据。

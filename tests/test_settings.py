@@ -150,8 +150,9 @@ class ConfigTests(SettingsTestBase):
         self.assertEqual(cfg["workflowMode"], "plan")
         self.assertEqual(cfg["planFormat"], "md")
         self.assertEqual(cfg["agentOrchestrationMode"], "adaptive")
-        self.assertEqual(cfg["agentOrchestrationRoles"]["code"]["skill"], "programmer-code-editor")
-        self.assertEqual(cfg["agentOrchestrationRoles"]["docs"]["skill"], "programmer-docs-editor")
+        self.assertEqual(cfg["agentOrchestrationSkills"]["code"], "programmer-code-editor")
+        self.assertEqual(cfg["agentOrchestrationSkills"]["docs"], "programmer-docs-editor")
+        self.assertEqual(cfg["agentOrchestrationSkills"]["reviewer"], "programmer-reviewer")
         self.assertFalse(cfg["promptCoachEnabled"])
         self.assertTrue(cfg["projectContextEnabled"])
 
@@ -170,8 +171,8 @@ class ConfigTests(SettingsTestBase):
         })
         cfg = configlib.read("kimi")
         self.assertEqual(cfg["agentOrchestrationMode"], "always")
-        self.assertEqual(cfg["agentOrchestrationRoles"]["code"]["model"], "m")
-        self.assertEqual(cfg["agentOrchestrationRoles"]["docs"]["skill"], "programmer-docs-editor")
+        self.assertEqual(cfg["agentOrchestrationRoles"]["routine"]["model"], "m")
+        self.assertEqual(cfg["agentOrchestrationSkills"]["docs"], "programmer-docs-editor")
         self.assertEqual(load_plugin_config(self.workspace)["memoryBootCharBudget"], 4500)
         self.assertTrue(load_plugin_config(self.workspace)["promptCoachEnabled"])
 
@@ -186,6 +187,23 @@ class ConfigTests(SettingsTestBase):
         # DSH keeps its own defaults and file.
         self.assertFalse(configlib.config_path("dsh").exists())
         self.assertEqual(configlib.read("dsh")["workflowMode"], "plan")
+
+    def test_legacy_five_roles_migrate_to_three_execution_classes(self) -> None:
+        configlib.save("kimi", {
+            "agentOrchestrationRoles": {
+                "lead": {"provider": "", "model": "pm", "effort": "high", "skill": ""},
+                "code": {"provider": "", "model": "routine-model", "effort": "low", "skill": "custom-code"},
+                "docs": {"provider": "", "model": "docs-model", "effort": "low", "skill": "custom-docs"},
+                "reviewer": {"provider": "", "model": "review-model", "effort": "high", "skill": ""},
+                "escalation": {"provider": "", "model": "complex-model", "effort": "max", "skill": ""},
+            },
+        })
+        cfg = configlib.read("kimi")
+        self.assertEqual(set(cfg["agentOrchestrationRoles"]), {"lead", "routine", "complex"})
+        self.assertEqual(cfg["agentOrchestrationRoles"]["routine"]["model"], "routine-model")
+        self.assertEqual(cfg["agentOrchestrationRoles"]["complex"]["model"], "complex-model")
+        self.assertEqual(cfg["agentOrchestrationSkills"]["code"], "custom-code")
+        self.assertEqual(cfg["agentOrchestrationSkills"]["docs"], "custom-docs")
 
     def test_strict_validation_rejects_bad_values_with_field_names(self) -> None:
         cases = [
@@ -401,6 +419,9 @@ class ServerTests(SettingsTestBase):
             ("/", "text/html"),
             ("/settings.css", "text/css"),
             ("/settings.js", "javascript"),
+            ("/model-guide?host=kimi", "text/html"),
+            ("/model-guide.css", "text/css"),
+            ("/model-guide.js", "javascript"),
         ):
             status, _, headers = self.request("GET", path, token=False)
             self.assertEqual(status, 200, path)
@@ -413,6 +434,10 @@ class ServerTests(SettingsTestBase):
         self.assertEqual(headers.get("x-content-type-options"), "nosniff")
         self.assertIn("default-src 'none'", headers.get("content-security-policy", ""))
 
+        status, guide, _ = self.request("GET", "/model-guide?host=kimi", token=False)
+        self.assertEqual(status, 200)
+        self.assertIn("kimi-code/k3.1-pro", json.dumps(guide, ensure_ascii=False))
+        self.assertIn("secondary_model", json.dumps(guide, ensure_ascii=False))
         status, payload, _ = self.request("GET", "/api/status?host=kimi", token=False)
         self.assertEqual(status, 403)
         self.assertEqual(payload["ok"], False)
@@ -425,6 +450,37 @@ class ServerTests(SettingsTestBase):
         status, payload, _ = self.request("GET", "/api/status?host=kimi")
         self.assertEqual(status, 200)
         self.assertEqual(payload["host"], "kimi")
+
+    def test_health_identifies_host_and_config_root_without_secrets(self) -> None:
+        self.start_server()
+        status, payload, _ = self.request("GET", "/health", token=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["application"], "programmer-workflow")
+        self.assertEqual(payload["apiVersion"], settings.API_VERSION)
+        self.assertEqual(payload["host"], "kimi")
+        self.assertEqual(payload["configRootHash"], settings.config_root_fingerprint("kimi"))
+        serialized = json.dumps(payload)
+        self.assertNotIn(self.token, serialized)
+        self.assertNotIn(str(configlib.config_path("kimi")), serialized)
+
+    def test_fresh_context_switches_persist_and_read_back(self) -> None:
+        self.start_server()
+        self.assertFalse(configlib.config_path("kimi").exists())
+        body = {
+            "host": "kimi",
+            "projectContextEnabled": True,
+            "projectContextAutoUpdate": True,
+            "promptCoachEnabled": True,
+        }
+        status, payload, _ = self.request("POST", "/api/config?host=kimi", body=body)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["configPath"], str(configlib.config_path("kimi")))
+        document = json.loads(configlib.config_path("kimi").read_text(encoding="utf-8"))
+        for key in ("projectContextEnabled", "projectContextAutoUpdate", "promptCoachEnabled"):
+            self.assertTrue(document[key])
+        status, reloaded, _ = self.request("GET", "/api/config?host=kimi")
+        self.assertEqual(status, 200)
+        self.assertTrue(reloaded["config"]["promptCoachEnabled"])
 
     def test_quick_link_redirects_token_without_api_access(self) -> None:
         self.start_server()

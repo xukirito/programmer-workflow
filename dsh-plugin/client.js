@@ -6,22 +6,34 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useState } = React
 
     const ENTRY_ID = 'programmer-workflow'
-    const ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
+    const ROLE_NAMES = ['lead', 'routine', 'complex']
+    const ROUTE_FIELDS = ['provider', 'model', 'effort']
+    const DEFAULT_SKILLS = {
+      code: 'programmer-code-editor', docs: 'programmer-docs-editor',
+      prototype: 'programmer-prototype-designer', reviewer: 'programmer-reviewer',
+    }
     const ROLE_LABELS = {
-      lead: 'lead · PM / 需求汇总', code: 'code · 程序修改执行 Agent',
-      docs: 'docs · 文档编辑执行 Agent', reviewer: 'reviewer · 语义评审 Agent',
-      escalation: 'escalation · 复杂任务升级 Agent',
+      lead: 'leader · 经理 / 需求与交付', routine: 'routine · 普通执行 Agent',
+      complex: 'complex · 复杂执行 Agent',
     }
     const ROLE_FIELD_LABELS = {
       provider: 'Provider（仅 DSH 使用）', model: '默认模型（Kimi alias / DSH model）',
-      effort: '默认推理强度', skill: '专家 Skill',
+      effort: '默认推理强度',
+    }
+    const ROLE_HINTS = {
+      lead: '通常留空，使用当前主会话模型；仅在需要记录偏好时填写，不会自动切换主模型。',
+      routine: '适合边界清晰、低耦合任务，可填响应较快、成本较低的执行模型。',
+      complex: '适合架构、高风险、复杂契约和普通执行失败后的升级；最终语义评审也使用该路由，建议选择推理更强的模型。',
+    }
+
+    function roleFieldPlaceholder(host, field) {
+      if (field === 'provider') return host === 'kimi' ? '仅 DSH 使用' : '例如 deepseek-official（以宿主允许列表为准）'
+      if (field === 'model') return host === 'kimi' ? '例如 kimi-code/k3.1-pro（须为 models 中已配置 alias）' : '例如 deepseek-flash（以宿主允许列表为准）'
+      return '例如 low / medium / high（按宿主支持填写）'
     }
 
     function defaultRoles() {
-      const roles = Object.fromEntries(ROLE_NAMES.map((name) => [name, { provider: '', model: '', effort: '', skill: '' }]))
-      roles.code.skill = 'programmer-code-editor'
-      roles.docs.skill = 'programmer-docs-editor'
-      return roles
+      return Object.fromEntries(ROLE_NAMES.map((name) => [name, { provider: '', model: '', effort: '' }]))
     }
 
     const DEFAULTS = {
@@ -52,6 +64,7 @@ window.__ModuleLoader__.load({
       runtimeMigrationTargetRoot: '',
       agentOrchestrationMode: 'adaptive',
       agentOrchestrationRoles: defaultRoles(),
+      agentOrchestrationSkills: { ...DEFAULT_SKILLS },
       agentOrchestrationMaxWorkers: 3,
       agentOrchestrationMaxReworkRounds: 1,
       memoryBootCharBudget: 6000,
@@ -74,18 +87,48 @@ window.__ModuleLoader__.load({
       { id: 'full-authority', label: 'Full authority', description: '普通命令直接执行；破坏性操作仍需确认。' },
     ]
 
+    function routeConfigured(candidate) {
+      return candidate && typeof candidate === 'object' && ROUTE_FIELDS.some((field) => String(candidate[field] || '').trim())
+    }
+
+    function firstRoute(source, names) {
+      for (const name of names) if (routeConfigured(source[name])) return source[name]
+      return {}
+    }
+
+    function normalizeSkills(value, legacyRoles) {
+      const result = { ...DEFAULT_SKILLS }
+      const legacy = legacyRoles && typeof legacyRoles === 'object' ? legacyRoles : {}
+      for (const name of ['code', 'docs']) {
+        if (legacy[name] && String(legacy[name].skill || '').trim()) result[name] = String(legacy[name].skill).trim().slice(0, 200)
+      }
+      const source = value && typeof value === 'object' ? value : {}
+      for (const name of Object.keys(DEFAULT_SKILLS)) {
+        if (typeof source[name] === 'string' && source[name].trim()) result[name] = source[name].trim().slice(0, 200)
+      }
+      return result
+    }
+
     function normalizeDraft(value) {
       const source = value && typeof value === 'object' ? value : {}
       const next = { ...DEFAULTS, ...source }
       next.workflowMode = ['plan', 'full-authority'].includes(next.workflowMode) ? next.workflowMode : 'plan'
       next.planFormat = next.planFormat === 'html' ? 'html' : 'md'
+      const legacyRoles = next.agentOrchestrationRoles && typeof next.agentOrchestrationRoles === 'object' ? next.agentOrchestrationRoles : {}
       const roles = defaultRoles()
+      const candidates = {
+        lead: legacyRoles.lead,
+        routine: firstRoute(legacyRoles, ['routine', 'code', 'docs']),
+        complex: firstRoute(legacyRoles, ['complex', 'escalation', 'reviewer', 'code', 'docs']),
+      }
       for (const name of ROLE_NAMES) {
-        if (next.agentOrchestrationRoles && next.agentOrchestrationRoles[name]) {
-          roles[name] = { ...roles[name], ...next.agentOrchestrationRoles[name] }
+        const candidate = candidates[name]
+        if (candidate && typeof candidate === 'object') {
+          for (const field of ROUTE_FIELDS) roles[name][field] = String(candidate[field] || '').trim().slice(0, 200)
         }
       }
       next.agentOrchestrationRoles = roles
+      next.agentOrchestrationSkills = normalizeSkills(next.agentOrchestrationSkills, legacyRoles)
       return next
     }
 
@@ -459,8 +502,8 @@ window.__ModuleLoader__.load({
               id: 'pwf-planfmt', className: 'pwf-input', value: value('planFormat'), disabled: busy,
               onChange: function (e) { setValue('planFormat', e.target.value) },
             }, [h('option', { key: 'md', value: 'md' }, 'Markdown · plan.md'), h('option', { key: 'html', value: 'html' }, 'HTML · plan.html')])),
-            h(Field, { key: 'sat', id: 'pwf-sat', label: '未满意阈值', hint: '连续几次没有达到预期后，停止重复尝试并换一种处理方式。' }, h('input', { id: 'pwf-sat', type: 'number', min: 1, max: 10, className: 'pwf-input', value: value('satisfactionThreshold'), disabled: busy, onChange: function (e) { setValue('satisfactionThreshold', Number(e.target.value)) } })),
-            h(Field, { key: 'bug', id: 'pwf-bug', label: 'Bug 失败阈值', hint: '连续几次修复失败后，开始收集日志并调整排查方向。' }, h('input', { id: 'pwf-bug', type: 'number', min: 1, max: 10, className: 'pwf-input', value: value('bugfixThreshold'), disabled: busy, onChange: function (e) { setValue('bugfixThreshold', Number(e.target.value)) } })),
+            h(Field, { key: 'sat', id: 'pwf-sat', label: '未满意阈值', hint: '同一目标和验收标准下，连续几次否定本轮修改后停止同方向试错；新增需求不计。' }, h('input', { id: 'pwf-sat', type: 'number', min: 1, max: 10, className: 'pwf-input', value: value('satisfactionThreshold'), disabled: busy, onChange: function (e) { setValue('satisfactionThreshold', Number(e.target.value)) } })),
+            h(Field, { key: 'bug', id: 'pwf-bug', label: 'Bug 失败阈值', hint: '同一 bug 连续几次实质修复失败后停止并完整问询；用户明确停止时立即生效。' }, h('input', { id: 'pwf-bug', type: 'number', min: 1, max: 10, className: 'pwf-input', value: value('bugfixThreshold'), disabled: busy, onChange: function (e) { setValue('bugfixThreshold', Number(e.target.value)) } })),
             h(Field, { key: 'ret', id: 'pwf-ret', label: '全局临时文件保留', hint: '设置全局临时文件的保留天数，不会删除记忆、项目日志或迁移备份。' }, h('input', { id: 'pwf-ret', type: 'number', min: 1, max: 365, className: 'pwf-input', value: value('retentionDays'), disabled: busy, onChange: function (e) { setValue('retentionDays', Number(e.target.value)) } })),
             h(Field, { key: 'lang', id: 'pwf-lang', label: '文档默认语言', hint: '生成文档和界面原型时使用的默认语言。' }, h('select', { id: 'pwf-lang', className: 'pwf-input', value: value('language'), disabled: busy, onChange: function (e) { setValue('language', e.target.value) } }, [h('option', { key: 'zh', value: 'zh-CN' }, '中文（zh-CN）'), h('option', { key: 'en', value: 'en' }, 'English')])),
           ]),
@@ -473,7 +516,8 @@ window.__ModuleLoader__.load({
 
         host === 'dsh' || host === 'kimi' ? h('section', { key: 'experts', className: 'pwf-card' }, [
           h('h2', null, 'Agent 编排与专家模型'),
-          h('p', { className: 'pwf-desc' }, '简单任务直接执行；复杂任务才使用程序修改和文档编辑专家。Kimi 填 secondary_model 池中的 alias；DSH 填允许列表中的 provider + model。lead 只是 PM 主会话偏好（使用宿主当前主模型，不会自动派发或切换），code/docs 是执行默认模型，complex 工单可升级 escalation。'),
+          h('p', { className: 'pwf-desc' }, 'Agent 只有 leader、routine、complex 三类；code/docs/prototype/reviewer 是工单加载的专家 Skill。Kimi 填 secondary_model 池 alias；DSH 填允许列表中的 provider + model。leader 是主会话偏好，routine/complex 决定执行模型，复杂升级仍使用 complex 路由。'),
+          h('button', { type: 'button', className: 'pwf-btn pwf-model-guide', onClick: function () { window.location.assign('/programmer-workflow/model-guide?host=' + host) } }, '模型名称对照表 ↗'),
           h('div', { className: 'pwf-row' }, [
             h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '启用 Agent 编排'), h('span', null, '默认自适应：开启后复杂且可分离的任务才拆给专家，隔离上下文、同文件锁和证据评审更可靠，但模型调用、时延和 token 成本更高；简单任务仍直接处理。关闭后遇到复杂需求只提示可开启及优缺点，不会静默开启。')]),
             h(Switch, { key: 's', label: '启用 Agent 编排', checked: value('agentOrchestrationMode') !== 'off', disabled: busy, onChange: function (v) { setValue('agentOrchestrationMode', v ? 'adaptive' : 'off') } }),
@@ -491,19 +535,18 @@ window.__ModuleLoader__.load({
             const route = value('agentOrchestrationRoles')[role]
             return h('div', { key: role, className: 'pwf-stage' }, [
               h('h3', { key: 'title' }, ROLE_LABELS[role] || role),
-              h('div', { key: 'grid', className: 'pwf-grid is-two' }, ['provider', 'model', 'effort', 'skill'].map(function (field) {
+              h('p', { key: 'role-help', className: 'pwf-help' }, ROLE_HINTS[role]),
+              h('div', { key: 'grid', className: 'pwf-grid is-two' }, ROUTE_FIELDS.map(function (field) {
                 const id = 'pwf-role-' + role + '-' + field
                 const providerOnKimi = host === 'kimi' && field === 'provider'
-                const hint = field === 'skill'
-                  ? '必须填宿主真实存在的 Skill；留空表示不指定。'
-                  : field === 'provider'
-                    ? (providerOnKimi ? 'Kimi 忽略 provider，只用 model 里的 secondary_model 池 alias。' : '仅 DSH 使用：需要成对的 provider + model，留空表示继承。')
-                    : ''
-                return h(Field, { key: field, id: id, label: ROLE_FIELD_LABELS[field] || field, hint: hint }, h('input', { id: id, className: 'pwf-input', value: route[field], disabled: busy || providerOnKimi, placeholder: providerOnKimi ? '仅 DSH 使用' : '', title: providerOnKimi ? 'Kimi 不使用 provider' : '', onChange: function (e) { setRole(role, field, e.target.value) } }))
+                const hint = field === 'provider'
+                  ? (providerOnKimi ? 'Kimi 忽略 provider，只用 model 里的 secondary_model 池 alias。' : '仅 DSH 使用：需要成对的 provider + model，留空表示继承。')
+                  : ''
+                return h(Field, { key: field, id: id, label: ROLE_FIELD_LABELS[field] || field, hint: hint }, h('input', { id: id, className: 'pwf-input', value: route[field], disabled: busy || providerOnKimi, placeholder: roleFieldPlaceholder(host, field), title: providerOnKimi ? 'Kimi 不使用 provider' : '', onChange: function (e) { setRole(role, field, e.target.value) } }))
               })),
             ])
           }),
-          h('p', { className: 'pwf-help' }, '显式 Worker/Reviewer 路由无效时会报错，不静默回退。lead 只是偏好：主 Agent 使用宿主当前主模型，lead 填错只会在 boot/status 警告，不阻断编排初始化；同文件 Worker 还经过哈希校验和最终回归测试。'),
+          h('p', { className: 'pwf-help' }, '普通与复杂执行可并行，同文件 Worker 经过队列、互斥锁和哈希校验。leader 填错只警告，不阻断初始化；其他显式路由无效会报错。评审也是 complex 执行实例加载 programmer-reviewer，不再是独立 Agent 分类。'),
         ]) : null,
 
         host === 'dsh' || host === 'kimi' ? h('section', { key: 'context', className: 'pwf-card' }, [
@@ -538,11 +581,11 @@ window.__ModuleLoader__.load({
         ]),
 
         h('section', { key: 'tools', className: 'pwf-card' }, [
-          h('h2', null, '截图与左下角余额'),
-          h('p', { className: 'pwf-desc' }, '这两项都在本机执行：截图会读取屏幕内容并写入剪贴板；余额只查询当前 DeepSeek 账号的官方余额接口。'),
+          h('h2', null, '截图与左下角账户'),
+          h('p', { className: 'pwf-desc' }, '截图在本机执行；账户卡显示官方余额和本机 DSH 会话的真实 token 用量，不保存会话正文，不估算费用。'),
           host === 'dsh' ? h('div', { className: 'pwf-row', key: 'balance' }, [
-            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '左下角显示账号余额'), h('span', null, '显示在账号栏上方；点击可立即刷新，页面不可见时暂停轮询。')]),
-            h(Switch, { key: 's', label: '左下角显示账号余额', checked: !!value('balanceDisplay'), disabled: busy, onChange: function (v) { setValue('balanceDisplay', v) } }),
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '左下角显示余额与用量'), h('span', null, '两行显示余额和今日/近7日 tokens；悬停查看摘要，点击打开官方完整用量，独立按钮刷新。')]),
+            h(Switch, { key: 's', label: '左下角显示余额与用量', checked: !!value('balanceDisplay'), disabled: busy, onChange: function (v) { setValue('balanceDisplay', v) } }),
           ]) : null,
           host === 'dsh' ? h(Field, {
             key: 'balanceRefresh', id: 'pwf-balance-refresh', label: '余额刷新间隔（秒）',
@@ -718,6 +761,7 @@ window.__ModuleLoader__.load({
     .pwf-help { margin:12px 0 0; color:var(--pwf-muted); font-size:11.5px; line-height:1.65; }
     .pwf-help a { color:var(--pwf-primary); text-decoration:none; }
     .pwf-help a:hover { text-decoration:underline; }
+    .pwf-btn.pwf-model-guide { display:inline-flex; align-items:center; gap:4px; margin:2px 0 4px; border-color:var(--pwf-primary); background:var(--pwf-primary-soft); color:var(--pwf-primary); font-weight:600; }
     .pwf-paths { display:flex; flex-direction:column; border:1px solid var(--pwf-border); border-radius:10px; overflow:hidden; background:var(--pwf-subtle); }
     .pwf-stage .pwf-paths { background:var(--pwf-bg); }
     .pwf-pathrow { display:grid; grid-template-columns:minmax(64px,84px) minmax(0,1fr) auto auto; align-items:center; gap:10px; min-width:0; padding:9px 12px; border-bottom:1px solid var(--pwf-border); }
@@ -763,14 +807,58 @@ window.__ModuleLoader__.load({
     .pwf-btn:hover:not(:disabled) { border-color:var(--pwf-primary); color:var(--pwf-primary); }
     .pwf-btn:focus-visible { outline:2px solid var(--pwf-primary); outline-offset:2px; }
     .pwf-btn:disabled { opacity:.45; cursor:default; }
-    .pwf-balance { display:flex; align-items:center; gap:6px; width:100%; min-width:0; margin:0 0 6px; padding:7px 10px; border:1px solid var(--pwf-border); border-radius:8px; background:var(--pwf-subtle); color:var(--pwf-text); font:12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; text-align:left; cursor:pointer; }
-    .pwf-balance:hover { background:var(--pwf-bg); }
-    .pwf-balance-label { flex:0 0 auto; color:var(--pwf-muted); }
-    .pwf-balance-value { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; font-variant-numeric:tabular-nums; }
-    .pwf-balance-bonus { flex:0 0 auto; color:var(--pwf-ok); font-size:11px; white-space:nowrap; }
-    .pwf-balance.is-rail { justify-content:center; padding:6px 4px; border-color:transparent; background:transparent; }
-    .pwf-balance.is-rail .pwf-balance-label, .pwf-balance.is-rail .pwf-balance-bonus { display:none; }
-    .pwf-balance.is-rail .pwf-balance-value { font-size:10px; }
+    .pwf-balance-wrap { position:relative; width:100%; min-width:0; margin:0 0 8px; font:12px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; color:var(--pwf-text); }
+    .pwf-balance { display:flex; align-items:center; gap:8px; box-sizing:border-box; width:100%; min-width:0; padding:9px 10px; border:1px solid var(--pwf-border); border-radius:10px; background:var(--pwf-subtle); }
+    .pwf-balance-main { display:flex; align-items:center; gap:9px; flex:1 1 auto; min-width:0; color:inherit; text-decoration:none; border-radius:7px; }
+    .pwf-balance-main:hover { color:var(--pwf-primary); }
+    .pwf-balance-main:focus-visible, .pwf-balance-refresh:focus-visible, .pwf-balance-popover a:focus-visible { outline:2px solid var(--pwf-primary); outline-offset:2px; }
+    .pwf-balance-icon { flex:0 0 auto; display:grid; place-items:center; width:28px; height:28px; border-radius:8px; background:var(--pwf-bg); color:var(--pwf-primary); }
+    .pwf-balance-copy { flex:1 1 auto; min-width:0; }
+    .pwf-balance-line { display:flex; align-items:baseline; gap:6px; min-width:0; }
+    .pwf-balance-label { color:var(--pwf-muted); white-space:nowrap; }
+    .pwf-balance-value { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:650; font-variant-numeric:tabular-nums; }
+    .pwf-balance-bonus { color:var(--pwf-ok); font-size:10px; white-space:nowrap; }
+    .pwf-balance-usage { display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--pwf-muted); font-size:11px; font-variant-numeric:tabular-nums; }
+    .pwf-balance-refresh { flex:0 0 auto; display:grid; place-items:center; width:26px; height:26px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--pwf-muted); cursor:pointer; }
+    .pwf-balance-refresh:hover { background:var(--pwf-bg); color:var(--pwf-primary); }
+    .pwf-balance-popover { position:absolute; z-index:1000; left:0; bottom:calc(100% + 8px); box-sizing:border-box; width:100%; max-width:300px; padding:14px; border:1px solid var(--pwf-border); border-radius:12px; background:var(--pwf-bg); box-shadow:0 12px 32px rgba(15,20,32,.16); color:var(--pwf-text); }
+    .pwf-balance-popover h3 { margin:0 0 10px; font-size:13px; }
+    .pwf-balance-wallets { display:grid; gap:5px; padding-bottom:10px; border-bottom:1px solid var(--pwf-border); }
+    .pwf-balance-wallet { display:flex; justify-content:space-between; gap:12px; color:var(--pwf-muted); }
+    .pwf-balance-wallet strong { color:var(--pwf-text); font-variant-numeric:tabular-nums; }
+    .pwf-balance-metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; margin:11px 0; }
+    .pwf-balance-metric { padding:7px; border-radius:8px; background:var(--pwf-subtle); }
+    .pwf-balance-metric span { display:block; color:var(--pwf-muted); font-size:10px; }
+    .pwf-balance-metric strong { display:block; margin-top:3px; font-size:13px; font-variant-numeric:tabular-nums; }
+    .pwf-balance-metric small { display:block; margin-top:2px; color:var(--pwf-muted); font-size:10px; }
+    .pwf-balance-meta { margin:8px 0; color:var(--pwf-muted); font-size:11px; }
+    .pwf-balance-actions { display:flex; gap:12px; padding-top:9px; border-top:1px solid var(--pwf-border); }
+    .pwf-balance-actions a { color:var(--pwf-primary); text-decoration:none; }
+    .pwf-balance-wrap.is-rail .pwf-balance { justify-content:center; padding:7px 4px; border-color:transparent; background:transparent; }
+    .pwf-balance-wrap.is-rail .pwf-balance-copy, .pwf-balance-wrap.is-rail .pwf-balance-refresh, .pwf-balance-wrap.is-rail .pwf-balance-external { display:none; }
+    .pwf-balance-wrap.is-rail .pwf-balance-main { flex:0 0 auto; }
+    .pwf-balance-wrap.is-rail .pwf-balance-icon { position:relative; }
+    .pwf-balance-wrap.is-rail .pwf-balance-icon::after { content:""; position:absolute; right:-1px; bottom:-1px; width:7px; height:7px; border:2px solid var(--pwf-bg); border-radius:50%; background:var(--pwf-ok); }
+    .pwf-balance-wrap.is-rail .pwf-balance-popover { width:min(280px, calc(100vw - 72px)); }
+    @container (max-width: 300px) {
+      .pwf-balance { gap:6px; padding:8px; }
+      .pwf-balance-main { gap:6px; }
+      .pwf-balance-bonus, .pwf-balance-external { display:none; }
+      .pwf-balance-popover { padding:10px; }
+      .pwf-balance-metrics { grid-template-columns:1fr; gap:5px; }
+      .pwf-balance-metric { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:2px 8px; padding:6px 7px; }
+      .pwf-balance-metric strong { grid-column:2; grid-row:1 / span 2; margin:0; }
+      .pwf-balance-metric small { grid-column:1; }
+      .pwf-balance-wallet { flex-wrap:wrap; gap:4px 8px; }
+      .pwf-balance-wallet strong { max-width:100%; margin-left:auto; overflow-wrap:anywhere; }
+      .pwf-balance-actions { flex-wrap:wrap; gap:8px 12px; }
+    }
+    @container (max-width: 220px) {
+      .pwf-balance-icon { width:24px; height:24px; }
+      .pwf-balance-label { display:none; }
+      .pwf-balance-usage { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; }
+    }
+    @media (prefers-reduced-motion:no-preference) { .pwf-balance-popover { animation:pwf-balance-in .12s ease-out; } @keyframes pwf-balance-in { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } } }
     .pwf-btn-primary { background:var(--pwf-primary); border-color:var(--pwf-primary); color:#fff; }
     .pwf-btn-primary:hover:not(:disabled) { color:#fff; filter:brightness(1.06); }
     .pwf-btn-quiet { border-color:var(--pwf-border); background:transparent; color:var(--pwf-muted); }
@@ -872,9 +960,27 @@ window.__ModuleLoader__.load({
       return symbol + (Number.isFinite(value) ? value.toFixed(4) : String(wallet.balance || '')) + (wallet.currency === 'USD' ? ' USD' : ' CNY')
     }
 
+    function tokenText(value) {
+      const number = Number(value) || 0
+      if (number >= 1000000) return Number((number / 1000000).toFixed(number >= 100000000 ? 1 : 2)) + 'M'
+      if (number >= 1000) return Number((number / 1000).toFixed(number >= 100000 ? 0 : 1)) + 'K'
+      return String(Math.round(number))
+    }
+
+    function BalanceGlyph(props) {
+      const paths = {
+        wallet: ['M3 7.5h18v12H3z', 'M5 7.5V5h12v2.5', 'M16 13.5h5', 'M18.5 13.5h.01'],
+        refresh: ['M20 11a8 8 0 1 0-2.34 5.66', 'M20 5v6h-6'],
+        external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 13v7H4V6h7'],
+      }
+      return h('svg', { width: props.size || 16, height: props.size || 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        (paths[props.name] || []).map(function (d, index) { return h('path', { key: index, d: d }) }))
+    }
+
     function BalanceChip(props) {
       const [data, setData] = useState(null)
       const [tick, setTick] = useState(0)
+      const [open, setOpen] = useState(false)
       useEffect(function () {
         let active = true
         let timer = null
@@ -918,26 +1024,89 @@ window.__ModuleLoader__.load({
           window.removeEventListener('focus', wake)
         }
       }, [tick])
-      if (!data || data.ok !== true) return null
-      const primary = walletText(data.wallets)
-      if (!primary) return null
-      const bonusWallet = (Array.isArray(data.bonusWallets) ? data.bonusWallets : []).find(function (wallet) {
-        return Number(wallet.balance) > 0
-      })
-      const bonus = bonusWallet ? walletText([bonusWallet]) : ''
-      const all = (Array.isArray(data.wallets) ? data.wallets : []).concat(bonusWallet ? [bonusWallet] : [])
-      const detail = all.map(walletDetail).join(' · ')
-      const updated = data.at ? new Date(data.at).toLocaleTimeString() : ''
-      return h('button', {
-        type: 'button',
-        className: 'pwf-balance' + (props.wide === false ? ' is-rail' : ''),
-        title: '账号余额：' + detail + (updated ? '（更新于 ' + updated + '）' : '') + '。点击立即刷新。',
-        'aria-label': '账号余额 ' + primary + '，点击刷新',
-        onClick: function () { setTick(function (value) { return value + 1 }) },
+
+      if (data && data.status === 'disabled') return null
+      const ready = data && data.ok === true
+      const primary = ready ? walletText(data.wallets) : ''
+      const usage = data && data.usage ? data.usage : {}
+      const buckets = usage.buckets || {}
+      const today = buckets.today || {}
+      const last7 = buckets.last7 || {}
+      const total = buckets.total || {}
+      const usageText = !ready
+        ? (data ? '账户数据暂不可用' : '正在读取账户数据…')
+        : usage.available === false
+          ? '会话用量暂不可用'
+          : usage.scan && usage.scan.running && !usage.scan.done
+            ? '正在统计会话用量…'
+            : '今日 ' + tokenText(today.total) + ' · 近7日 ' + tokenText(last7.total)
+      const usageUrl = data && data.links && data.links.usageUrl ? data.links.usageUrl : 'https://platform.deepseek.com/usage'
+      const topUpUrl = data && data.links && data.links.topUpUrl ? data.links.topUpUrl : 'https://platform.deepseek.com/top_up'
+      const wallets = ready && Array.isArray(data.wallets) ? data.wallets : []
+      const bonusWallets = ready && Array.isArray(data.bonusWallets) ? data.bonusWallets.filter(function (wallet) { return Number(wallet.balance) > 0 }) : []
+      const bonus = bonusWallets.length ? walletText([bonusWallets[0]]) : ''
+      const updated = data && data.at ? new Date(data.at).toLocaleTimeString() : ''
+      const scanText = usage.scan && usage.scan.running
+        ? '用量扫描中 ' + (usage.scan.done || 0) + '/' + (usage.scan.total || 0) + ' 个会话'
+        : usage.partial ? '部分会话读取失败，当前为已读取数据' : '用量来自本机 DSH 会话记录'
+      return h('div', {
+        className: 'pwf-shell pwf-balance-wrap' + (props.wide === false ? ' is-rail' : ''),
+        onMouseEnter: function () { setOpen(true) },
+        onMouseLeave: function () { setOpen(false) },
+        onFocus: function () { setOpen(true) },
+        onBlur: function (event) {
+          if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        },
+        onKeyDown: function (event) { if (event.key === 'Escape') setOpen(false) },
       }, [
-        h('span', { key: 'l', className: 'pwf-balance-label' }, props.wide === false ? '' : '余额'),
-        h('span', { key: 'v', className: 'pwf-balance-value' }, primary),
-        bonus ? h('span', { key: 'b', className: 'pwf-balance-bonus' }, '+' + bonus) : null,
+        h(Style, { key: 'css' }),
+        h('div', { key: 'card', className: 'pwf-balance' }, [
+          h('a', {
+            key: 'main', className: 'pwf-balance-main', href: usageUrl, target: '_blank', rel: 'noreferrer',
+            'aria-label': '账户余额 ' + (primary || '暂不可用') + '，打开完整用量页面',
+          }, [
+            h('span', { key: 'icon', className: 'pwf-balance-icon' }, h(BalanceGlyph, { name: 'wallet', size: 17 })),
+            h('span', { key: 'copy', className: 'pwf-balance-copy' }, [
+              h('span', { key: 'line', className: 'pwf-balance-line' }, [
+                h('span', { key: 'label', className: 'pwf-balance-label' }, '余额'),
+                h('strong', { key: 'value', className: 'pwf-balance-value' }, primary || '—'),
+                bonus ? h('span', { key: 'bonus', className: 'pwf-balance-bonus' }, '赠 ' + bonus) : null,
+              ]),
+              h('span', { key: 'usage', className: 'pwf-balance-usage' }, usageText),
+            ]),
+            h('span', { key: 'external', className: 'pwf-balance-external' }, h(BalanceGlyph, { name: 'external', size: 13 })),
+          ]),
+          h('button', {
+            key: 'refresh', type: 'button', className: 'pwf-balance-refresh', title: '立即刷新余额与用量',
+            'aria-label': '立即刷新余额与用量', onClick: function () { setTick(function (value) { return value + 1 }) },
+          }, h(BalanceGlyph, { name: 'refresh', size: 15 })),
+        ]),
+        open ? h('div', { key: 'popover', className: 'pwf-balance-popover', role: 'dialog', 'aria-label': '账户余额与用量摘要' }, [
+          h('h3', { key: 'title' }, '账户与用量'),
+          h('div', { key: 'wallets', className: 'pwf-balance-wallets' }, [
+            wallets.length ? wallets.map(function (wallet, index) {
+              return h('div', { key: 'w' + index, className: 'pwf-balance-wallet' }, [h('span', null, '充值余额 · ' + wallet.currency), h('strong', null, walletDetail(wallet))])
+            }) : h('span', { key: 'empty', className: 'pwf-balance-meta' }, ready ? '未读取到充值钱包' : '余额暂不可用'),
+            bonusWallets.map(function (wallet, index) {
+              return h('div', { key: 'b' + index, className: 'pwf-balance-wallet' }, [h('span', null, '赠送余额 · ' + wallet.currency), h('strong', null, walletDetail(wallet))])
+            }),
+          ]),
+          h('div', { key: 'metrics', className: 'pwf-balance-metrics' }, [
+            [['今日', today], ['近7日', last7], ['累计', total]].map(function (item) {
+              return h('div', { key: item[0], className: 'pwf-balance-metric' }, [
+                h('span', { key: 'label' }, item[0] + ' tokens'),
+                h('strong', { key: 'value' }, tokenText(item[1].total)),
+                h('small', { key: 'requests' }, tokenText(item[1].requests) + ' 次请求'),
+              ])
+            }),
+          ]),
+          h('p', { key: 'scan', className: 'pwf-balance-meta', 'aria-live': 'polite' }, scanText),
+          updated ? h('p', { key: 'updated', className: 'pwf-balance-meta' }, '余额更新于 ' + updated) : null,
+          h('div', { key: 'actions', className: 'pwf-balance-actions' }, [
+            h('a', { key: 'usage', href: usageUrl, target: '_blank', rel: 'noreferrer' }, '查看完整用量 ↗'),
+            h('a', { key: 'topup', href: topUpUrl, target: '_blank', rel: 'noreferrer' }, '充值 ↗'),
+          ]),
+        ]) : null,
       ])
     }
 
@@ -957,7 +1126,7 @@ window.__ModuleLoader__.load({
           name: 'sidebar.footer.action',
           id: ENTRY_ID + '-balance',
           order: -20,
-          label: '账号余额',
+          label: '账户余额与用量',
         }, BalanceChip)
       })
       return ctx.slots.inject('settings.section', function () {

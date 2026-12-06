@@ -12,9 +12,10 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { UsageAggregator } from './usage.js'
 
 const ENTRY_ID = 'programmer-workflow'
-const VERSION = '0.2.0'
+const VERSION = '0.2.1'
 // Public defaults are empty: the settings page asks the user for a target.
 // A machine-specific default must never ship, or a fresh install points at
 // a drive/path that only the original author has.
@@ -25,24 +26,54 @@ const DEFAULT_KIMI_TARGET = ''
 const KIMI_TOOLS = ''
 const BUNDLED_TOOLS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dsh-migration-tools')
 const ORCHESTRATION_MODES = ['off', 'adaptive', 'always']
-const ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
+const ROLE_NAMES = ['lead', 'routine', 'complex']
+const ROUTE_FIELDS = ['provider', 'model', 'effort']
+const SPECIALIZATIONS = ['code', 'docs', 'prototype', 'reviewer']
+const DEFAULT_SKILLS = {
+  code: 'programmer-code-editor',
+  docs: 'programmer-docs-editor',
+  prototype: 'programmer-prototype-designer',
+  reviewer: 'programmer-reviewer',
+}
 
 function defaultRoles() {
-  const roles = Object.fromEntries(ROLE_NAMES.map((name) => [name, { provider: '', model: '', effort: '', skill: '' }]))
-  roles.code.skill = 'programmer-code-editor'
-  roles.docs.skill = 'programmer-docs-editor'
-  return roles
+  return Object.fromEntries(ROLE_NAMES.map((name) => [name, { provider: '', model: '', effort: '' }]))
+}
+
+function routeConfigured(candidate) {
+  return candidate && typeof candidate === 'object' && ROUTE_FIELDS.some((field) => String(candidate[field] || '').trim())
+}
+
+function firstRoute(source, names) {
+  for (const name of names) if (routeConfigured(source[name])) return source[name]
+  return {}
+}
+
+function normalizeSkills(value, legacyRoles) {
+  const result = { ...DEFAULT_SKILLS }
+  const legacy = legacyRoles && typeof legacyRoles === 'object' ? legacyRoles : {}
+  for (const name of ['code', 'docs']) {
+    if (legacy[name] && String(legacy[name].skill || '').trim()) result[name] = String(legacy[name].skill).trim().slice(0, 200)
+  }
+  const source = value && typeof value === 'object' ? value : {}
+  for (const name of SPECIALIZATIONS) {
+    if (typeof source[name] === 'string' && source[name].trim()) result[name] = source[name].trim().slice(0, 200)
+  }
+  return result
 }
 
 function normalizeRoles(value) {
   const source = value && typeof value === 'object' ? value : {}
   const roles = defaultRoles()
+  const candidates = {
+    lead: source.lead,
+    routine: firstRoute(source, ['routine', 'code', 'docs']),
+    complex: firstRoute(source, ['complex', 'escalation', 'reviewer', 'code', 'docs']),
+  }
   for (const name of ROLE_NAMES) {
-    const candidate = source[name]
+    const candidate = candidates[name]
     if (!candidate || typeof candidate !== 'object') continue
-    for (const field of ['provider', 'model', 'effort', 'skill']) {
-      roles[name][field] = String(candidate[field] || '').trim().slice(0, 200)
-    }
+    for (const field of ROUTE_FIELDS) roles[name][field] = String(candidate[field] || '').trim().slice(0, 200)
   }
   return roles
 }
@@ -75,6 +106,7 @@ const DEFAULT_CONFIG = {
   runtimeMigrationTargetRoot: '',
   agentOrchestrationMode: 'adaptive',
   agentOrchestrationRoles: defaultRoles(),
+  agentOrchestrationSkills: { ...DEFAULT_SKILLS },
   agentOrchestrationMaxWorkers: 3,
   agentOrchestrationMaxReworkRounds: 1,
   memoryBootCharBudget: 6000,
@@ -266,6 +298,7 @@ function normalizeConfig(input) {
   config.promptCoachCharThreshold = clampInt(source.promptCoachCharThreshold, 1000, 100, 50000)
   config.agentOrchestrationMode = ORCHESTRATION_MODES.includes(source.agentOrchestrationMode) ? source.agentOrchestrationMode : 'adaptive'
   config.agentOrchestrationRoles = normalizeRoles(source.agentOrchestrationRoles)
+  config.agentOrchestrationSkills = normalizeSkills(source.agentOrchestrationSkills, source.agentOrchestrationRoles)
   config.promptCoachMode = 'advise'
   config.language = String(source.language || 'zh-CN').slice(0, 20)
   config.planFormat = source.planFormat === 'html' ? 'html' : 'md'
@@ -321,14 +354,15 @@ function validateConfigInput(source, host = 'dsh') {
     const roles = input.agentOrchestrationRoles
     if (!roles || typeof roles !== 'object' || Array.isArray(roles)) errors.push('agentOrchestrationRoles 必须是对象')
     else {
-      for (const name of Object.keys(roles)) if (!ROLE_NAMES.includes(name)) errors.push(`未知专家角色：${name}`)
+      const acceptedRoles = [...ROLE_NAMES, 'code', 'docs', 'reviewer', 'escalation']
+      for (const name of Object.keys(roles)) if (!acceptedRoles.includes(name)) errors.push(`未知专家角色：${name}`)
       for (const name of ROLE_NAMES) {
         const route = roles[name]
         if (!route || typeof route !== 'object' || Array.isArray(route)) {
           errors.push(`agentOrchestrationRoles.${name} 必须是对象`)
           continue
         }
-        for (const field of ['provider', 'model', 'effort', 'skill']) {
+        for (const field of ROUTE_FIELDS) {
           if (typeof route[field] !== 'string' || route[field].length > 200 || /[\x00-\x1f\x7f]/.test(route[field])) {
             errors.push(`agentOrchestrationRoles.${name}.${field} 必须是不超过 200 字符的字符串`)
           }
@@ -346,6 +380,18 @@ function validateConfigInput(source, host = 'dsh') {
         }
         if (normalizeHost(host) === 'dsh' && model && !provider) {
           errors.push('agentOrchestrationRoles.lead.model: DSH 下 lead 的 provider 与 model 必须成对填写，或留空使用宿主当前主模型')
+        }
+      }
+    }
+  }
+  if (input.agentOrchestrationSkills !== undefined) {
+    const skills = input.agentOrchestrationSkills
+    if (!skills || typeof skills !== 'object' || Array.isArray(skills)) errors.push('agentOrchestrationSkills 必须是对象')
+    else {
+      for (const name of Object.keys(skills)) if (!SPECIALIZATIONS.includes(name)) errors.push(`未知专家专业：${name}`)
+      for (const name of SPECIALIZATIONS) {
+        if (typeof skills[name] !== 'string' || !skills[name].trim() || skills[name].length > 200 || /[\x00-\x1f\x7f]/.test(skills[name])) {
+          errors.push(`agentOrchestrationSkills.${name} 必须是非空且不超过 200 字符的字符串`)
         }
       }
     }
@@ -1420,7 +1466,37 @@ function serveMigration(_req, res) {
   }
 }
 
+function serveModelGuideAsset(name, res) {
+  const assets = {
+    '/programmer-workflow/model-guide': ['model-guide.html', 'text/html; charset=utf-8'],
+    '/model-guide': ['model-guide.html', 'text/html; charset=utf-8'],
+    '/model-guide.css': ['model-guide.css', 'text/css; charset=utf-8'],
+    '/model-guide.js': ['model-guide.js', 'application/javascript; charset=utf-8'],
+  }
+  const asset = assets[name]
+  if (!asset) return sendJson(res, 404, { ok: false, error: 'not found' })
+  try {
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'programmer-workflow', 'templates', asset[0])
+    const body = fs.readFileSync(file, 'utf8')
+    res.writeHead(200, { 'Content-Type': asset[1], 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body) })
+    res.end(body)
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: 'model guide not found', detail: String(error) })
+  }
+}
+
 let balanceCache = { at: 0, payload: null }
+let usageAggregator = null
+
+function accountUsage(ctx) {
+  if (!usageAggregator) usageAggregator = new UsageAggregator(ctx, path.join(dataPaths('dsh').artifacts, 'usage-cache.json'))
+  return usageAggregator
+}
+
+function accountLink(value, fallback) {
+  const text = String(value || '').trim()
+  return /^https:\/\/[a-z0-9.-]+(?::\d+)?(?:[/?#]|$)/i.test(text) ? text : fallback
+}
 
 function walletList(items) {
   if (!Array.isArray(items)) return []
@@ -1477,6 +1553,10 @@ async function getBalancePayload(ctx, force = false) {
       status: 'ready',
       wallets: walletList(balance.value),
       bonusWallets: walletList(balance.bonusWallets),
+      links: {
+        usageUrl: accountLink(state.links && state.links.usageUrl, 'https://platform.deepseek.com/usage'),
+        topUpUrl: accountLink(state.links && state.links.topUpUrl, 'https://platform.deepseek.com/top_up'),
+      },
       refreshSeconds,
       at: new Date().toISOString(),
     }
@@ -1571,7 +1651,7 @@ async function screenshotCommand(invocation) {
 }
 
 function ensureBundledSkill() {
-  const names = ['programmer-workflow', 'programmer-code-editor', 'programmer-docs-editor']
+  const names = ['programmer-workflow', 'programmer-leader', 'programmer-code-editor', 'programmer-docs-editor', 'programmer-prototype-designer', 'programmer-reviewer']
   const results = []
   for (const name of names) {
     const source = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', name)
@@ -1701,7 +1781,8 @@ export function apply(ctx) {
         if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'GET required' })
         try {
           const force = /[?&]refresh=1(?:&|$)/.test(String(req.url || ''))
-          sendJson(res, 200, await getBalancePayload(ctx, force))
+          const balance = await getBalancePayload(ctx, force)
+          sendJson(res, 200, { ...balance, usage: balance.status === 'disabled' ? null : accountUsage(ctx).snapshot() })
         } catch (error) {
           sendJson(res, 200, { ok: false, status: 'error', error: String(error && error.message ? error.message : error) })
         }
@@ -1774,6 +1855,13 @@ export function apply(ctx) {
         }
       },
     }))
+    for (const route of ['/programmer-workflow/model-guide', '/model-guide', '/model-guide.css', '/model-guide.js']) {
+      child.effect(() => child.webServer.register({
+        kind: 'exact',
+        path: route,
+        handler: async (req, res) => serveModelGuideAsset(route, res),
+      }))
+    }
     child.effect(() => child.webServer.register({
       kind: 'exact',
       path: '/programmer-workflow/migration',

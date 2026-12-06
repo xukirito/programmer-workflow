@@ -1,156 +1,96 @@
-# Stall escalation and vague requirements
+# 重复否定、卡住与需求重述
 
-Request 2: after repeated failure, stop guessing and bring in outside structure. The point is not to apologize; it is to change the search space.
+目标是在反复失败后停止猜测、改变搜索空间，而不是道歉后继续换皮修改。
 
-## When to trigger
+## 计数口径
 
-Count **substantive attempts**, not clarifying questions or tool retries.
+计数单位是“同一目标、同一验收标准下的一次实质修改/修复”。工具重试、命令环境重试和澄清问题不计。
 
-Triggers:
+以下否定本轮结果的话术都计一次不满意：
 
-- 3 attempts and the user still says it is wrong/not what they meant;
-- explicit dissatisfaction: “还是不行”, “不对”, “不是这个意思”, “你怎么还没…”, “算了”;
-- the same bug survives 2 fixes (also bump `bugfix`);
-- you notice you are repeating a variant of the same approach.
+- “你的修改不对 / 修改方向错了 / 不是我要的”；
+- “还是不对 / 还是不行 / 不是这个意思”；
+- “你怎么还没改好 / 不要这样做 / 重新来”。
 
-Do not trigger:
+同一轮多次否定只计一次。默认满意度阈值 3，同一 bug 修复阈值 2，均可配置。
 
-- the user is adding new requirements;
-- one failed test that you immediately diagnosed;
-- a clarification round where the user changed the scope.
+不计入：
 
-You can persist a counter:
+- 用户新增需求或改变范围；
+- 用户纠正一个尚未实施的理解；
+- 单次已经定位原因的测试失败；
+- 用户仅要求补充说明。
+
+用户明确说“停止/别改了”时，立即停止，不必等待阈值。反复使用同一方案的小变体也视为卡住信号。
+
+## 触发后的强制动作
+
+1. 停止编辑，不再“再试一次”。
+2. 写三行状态：目标、已尝试及结果、仍未知的关键点。
+3. 按 `ask.md` 一轮问清：正确结果、验收标准、必须保留项、最小复现和方向。
+4. 方向选项可包括行业常用做法、插桩定位、重述需求、缩小范围/换方案。
+5. 用户无法回答时，提供 2–4 个该领域常用做法，不得只问“你到底想要什么”。
+6. 新方向验证通过，或用户明确接受新的需求定义后，才清零并说明下一验证步骤。
+
+## 行业方案卡
+
+先从用户措辞、仓库依赖/文档、领域术语和历史任务判断行业；置信度低时询问，不罗列无关行业。
+
+每个方案包含：
+
+```markdown
+### <名称>
+- 常用做法：<具体方法/模式，2–3 句>
+- 适用条件：<何时值得>
+- 代价与风险：<时间、复杂度、迁移成本>
+- 本项目第一步：<一个可验证的小动作>
+- 证据：<文件、标准或文章；否则标“通用实践，需验证”>
+```
+
+推荐其中一个并说明理由。使用 Web 调研时给出来源 URL；未调研时不得伪装成行业标准。
+
+## 需求解释卡
+
+用户无法清楚定义需求时，先给可编辑卡片，不继续实现：
+
+```markdown
+## 我理解的目标
+<一段话>
+
+## 用户与场景
+- 谁、何时使用、成功是什么样：
+
+## 约束与非目标
+- 平台/技术/成本：
+- 不能动的部分：
+- 明确不做：
+
+## 我的假设（请确认或否定）
+1. ...
+
+## 验收标准
+1. ...
+
+## 可选路线
+A. ...（推荐）— 代价与收益
+B. ... — 代价与收益
+```
+
+区分“用户说的”和“我推断的”。用户确认或明确“按假设先做”前不实施。
+
+## 计数命令
 
 ```bash
-python "<skill>/scripts/companion.py" stall bump --host <host> --track satisfaction
+python "<skill>/scripts/companion.py" stall bump --host <host> --track satisfaction --note "<本轮否定>"
+python "<skill>/scripts/companion.py" stall bump --host <host> --track bugfix --note "<修复失败>"
 python "<skill>/scripts/companion.py" stall status --host <host> --track satisfaction
 python "<skill>/scripts/companion.py" stall reset --host <host>
 ```
 
-Thresholds: satisfaction 3, bugfix 2. Counters expire after 8 hours without activity.
+## 反模式
 
-## Immediate move
-
-1. **Stop editing.** No “let me try one more thing” without a new hypothesis.
-2. Write a 3-line status:
-   - goal (what the user actually wants);
-   - attempts (what you tried and what happened);
-   - unknown (the one thing you cannot explain).
-3. Ask for a direction (see `ask.md`):
-   - industry-standard approach;
-   - instrumented debugging;
-   - re-interpret the requirement;
-   - reduce scope / change approach.
-4. If the user chooses industry practice, do the research before proposing code.
-5. If the user chooses debugging, follow `debugging.md`.
-6. Reset the counter after a direction is chosen and verified.
-
-## Industry escalation
-
-### Infer the industry
-
-Look at, in order:
-
-1. the user's own wording and examples;
-2. repo domain: dependencies, schemas, device files, compliance terms;
-3. docs/README, issue titles, variable names;
-4. recent conversation topics.
-
-If confidence is low (< 0.6), ask. Do not present a generic list of ten industries; use 2–4 candidates drawn from the evidence plus “其他”.
-
-```text
-我从工程里看到 STM32/串口/固件目录，猜是嵌入式/工业设备。对吗？
-
-1. 工业自动化 / 嵌入式（推荐）— 我会按设备生命周期、现场可维护性来讲
-2. 消费电子 — 更重视成本、功耗与量产
-3. 其他行业 — 你说明，我换一套做法
-```
-
-### Industry practice card
-
-For each approach:
-
-```markdown
-### <名称>
-- 业界通常怎么做：<2–3 句，具体到方法/模式/工具>
-- 适用条件：<什么时候值得>
-- 代价与风险：<时间、复杂度、迁移成本、团队要求>
-- 在这个项目里第一步：<一个可验证的小动作>
-- 证据/来源：<文件、标准、文章；没有就写“基于通用实践，需验证”>
-```
-
-Then recommend one and say why. Keep it to 3 approaches. If you used web research, cite URLs; if not, label the advice as general practice.
-
-## Vague requirements: interpretation card
-
-Do not code from a vague feeling. Produce a card and ask the user to confirm/edit:
-
-```markdown
-## 我理解的目标
-<one paragraph>
-
-## 用户与场景
-- 谁：
-- 什么时候用：
-- 成功是什么样：
-
-## 约束
-- 平台/技术：
-- 时间/成本：
-- 不能动的部分：
-
-## 我的假设（请确认或否定）
-1. ...
-2. ...
-
-## 非目标
-- ...
-
-## 验收标准
-1. ...
-2. ...
-
-## 可选路线
-A. ...（推荐）— 代价
-B. ... — 代价
-```
-
-Rules:
-
-- Separate “你说的” from “我推断的”.
-- Make assumptions falsifiable and numbered.
-- Include a non-goal; it prevents scope creep.
-- Ask one question: “这张卡哪里不对？直接改编号也行。”
-- Do not implement until the user confirms, unless they explicitly said “按你的假设先做”.
-
-## Worked example: repeated wrong UI
-
-Situation: three attempts at a settings page; user says “不对，太挤了”.
-
-Bad: reduce padding again.
-
-Good:
-
-1. Stop.
-2. Status: goal = settings usable on 13" laptop; attempts = 3 layouts; unknown = whether “挤” means spacing, density, or too many fields.
-3. Ask: “挤”指哪一种？(A) 留白不足 (B) 一屏字段太多 (C) 分组不清 (D) 其他.
-4. If B: interpretation card with “split into basic/advanced; keep 6 fields visible”.
-5. Prototype two variants (dense vs progressive disclosure), let the user pick.
-
-## Worked example: repeated backend bug
-
-Situation: two fixes, same 500.
-
-1. Bump `bugfix`.
-2. Offer instrumentation vs static analysis.
-3. If instrumentation: add one log at the boundary and one at the failing branch, run, triage.
-4. If the log shows the input is already malformed, the bug is upstream; change the hypothesis, not the patch.
-5. After fix: regression test + cleanup.
-
-## Anti-patterns
-
-- Apologizing and trying again with no new information.
-- Asking “你具体想要什么？” with no options.
-- Dumping a textbook of industry practices without choosing.
-- Treating a vague answer as approval.
-- Resetting the counter without a verified fix.
+- 否定后只换颜色、间距或实现细节，没有新信息；
+- 把新增需求当成失败并触发卡住；
+- 用户答不上来时继续逼问；
+- 未经用户确认把解释卡当需求；
+- 没有验证就清零。

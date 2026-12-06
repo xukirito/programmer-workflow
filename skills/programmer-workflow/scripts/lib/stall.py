@@ -112,7 +112,7 @@ def status(
         "current": counts.get(track, 0),
         "triggered": counts.get(track, 0) >= threshold,
         "state_path": str(path),
-        "note": "计数只用于提醒，最终是否触发由协议判断：连续实质尝试失败或用户明确表达不满意。",
+        "note": "同一轮多次否定只计一次；新增需求/范围变化不计。达到阈值后停止同方向试错并完整问询，用户答不上来时提供行业常用方案。",
     }
 
 

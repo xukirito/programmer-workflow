@@ -76,11 +76,12 @@ from lib.memory import (  # noqa: E402
     MemoryStore,
     boot_payload,
     boot_text,
+    recall_memories,
 )
 from lib.render import pages as pagelib  # noqa: E402
 from lib.render import spec as speclib  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 
 # --------------------------------------------------------------------------
@@ -210,6 +211,18 @@ def cmd_memory(args: argparse.Namespace) -> int:
     action = args.memory_action
     if action == "init":
         _init_scope(args.scope, args)
+        return 0
+    if action == "recall":
+        payload = recall_memories(
+            _root(args), args.query or "", args.file or [], scope=args.scope, limit=args.limit,
+        )
+        if args.json:
+            emit_json(payload)
+        else:
+            if not payload["entries"]:
+                emit("没有匹配的 active 记忆；不会用 proposed 或推断补位。")
+            for entry in payload["entries"]:
+                emit(f"[{entry['scope']}] `{entry['id']}` score={entry['score']} · {entry['text']}")
         return 0
     if action == "show":
         if args.scope == "all":
@@ -900,7 +913,7 @@ def cmd_orchestration(args: argparse.Namespace) -> int:
                 "run_id": run_id,
                 "ticket_id": args.ticket,
                 "should_escalate": orchestrationlib.should_escalate(workspace, run_id, args.ticket),
-                "route": orchestrationlib.role_route(workspace, "escalation"),
+                "route": orchestrationlib.role_route(workspace, "complex"),
             }
         else:
             raise ValueError(f"unknown orchestration action: {action}")
@@ -1022,6 +1035,14 @@ def build_parser() -> argparse.ArgumentParser:
         add_workspace(q)
         q.add_argument("--scope", choices=["user", "workspace", "all"], default="all")
         q.set_defaults(func=cmd_memory)
+    q = mem_sub.add_parser("recall", help="recall relevant active entries without a model call")
+    add_workspace(q)
+    q.add_argument("--scope", choices=["user", "workspace", "all"], default="all")
+    q.add_argument("--query", default="")
+    q.add_argument("--file", action="append", default=[])
+    q.add_argument("--limit", type=int, default=6)
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_memory)
     q = mem_sub.add_parser("show", help="show memory")
     add_workspace(q)
     q.add_argument("--scope", choices=["user", "workspace", "all"], default="all")

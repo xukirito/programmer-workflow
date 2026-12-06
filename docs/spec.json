@@ -4,7 +4,7 @@
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
       "summary": "Programmer Workflow 是一个可安装到多种编码 Agent 的便携式 Skill/Plugin。它把容易在长对话中丢失的工作流沉淀成可执行协议：按宿主隔离的用户/工作区记忆、workflowMode（plan/full-authority）审核、卡壳后的行业做法升级、带日志的调试闭环，以及可交互的工程文档与设计原型。\n核心不是替代 Agent，而是给 Agent 一套可检查、可回滚、可评审的外部状态：记忆有 proposed/active 审批门，Plan 模式命令需要用户批准而 Full authority 普通运行不逐条批准，文档与原型都是单文件离线 HTML，评审意见可导出为 JSON 回到对话。\n整个包只依赖 Python 标准库与浏览器，不引入 MCP、数据库或云端服务；DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 各自使用独立数据根，DSH 另有原生 Host/Client 设置页与两阶段迁移。\nKimi Code 通过 /programmer-workflow:settings 启动本地 Python 设置页，使用受控的 127.0.0.1 服务读写该宿主独立的 config.json。\n宿主隔离是硬约束：非 DSH 宿主不发现、不导入 DSH 记忆，手工 --source 指向 DSH 路径也会被拒绝；旧 shared 根 ~/.workflow-companion 仅支持一次性显式导入。Lead 始终使用宿主当前主模型，lead 路由只是偏好与比较，不自动派发或切换主模型。",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
@@ -24,8 +24,11 @@
         "package.json",
         "scripts",
         "skills/programmer-workflow",
+        "skills/programmer-leader",
         "skills/programmer-code-editor",
         "skills/programmer-docs-editor",
+        "skills/programmer-prototype-designer",
+        "skills/programmer-reviewer",
         "skills/programmer-workflow/scripts/platform",
         "tests"
       ],
@@ -109,12 +112,12 @@
         "name": "Skill 协议与参考手册",
         "layer": "interface",
         "path": "skills/programmer-workflow/SKILL.md",
-        "role": "模型的总入口：声明触发条件、不可妥协的规则，并按需指向 references 里的细协议。",
+        "role": "所有 Agent 的全员总则：只规定记忆、问询、环境、工作流权限与通用交接，不包含 Leader 调度、专业实现或插件功能教程。",
         "responsibilities": [
           "在会话开始时读取生效记忆，区分 active 与 proposed。",
-          "把 8 条用户需求映射为可执行流程与验收标准。",
-          "只在需要时加载 references，控制上下文成本。",
-          "规定询问、记忆、调试、文档、原型之间的优先级。"
+          "规定两级记忆的召回、候选沉淀、审核生效与合并归档触发点。",
+          "一轮完整问全需求，不设轮内问题数量上限。",
+          "识别重复否定并在阈值后停止同方向试错。"
         ],
         "key_files": [
           {
@@ -134,16 +137,16 @@
             "purpose": "三轮卡壳、行业做法与解释卡"
           },
           {
-            "path": "skills/programmer-workflow/references/debugging.md",
-            "purpose": "日志埋点与硬件协作"
+            "path": "skills/programmer-workflow/references/context.md",
+            "purpose": "项目上下文短索引与证据维护"
           },
           {
-            "path": "skills/programmer-workflow/references/docs.md",
-            "purpose": "Architecture/Features 规格与证据规则"
+            "path": "skills/programmer-workflow/references/plan.md",
+            "purpose": "Plan 与 Full authority 审核边界"
           },
           {
-            "path": "skills/programmer-workflow/references/prototype.md",
-            "purpose": "原型方向、评审与美术/模型说明"
+            "path": "skills/programmer-workflow/references/hosts.md",
+            "purpose": "宿主数据根、自动加载与问询适配"
           }
         ],
         "depends_on": [
@@ -218,7 +221,9 @@
           "读写 memory.json，原子替换并加跨进程锁。",
           "去重、ID 前缀解析、状态迁移、编辑与删除。",
           "把工作区条目提升为用户记忆时强制为 proposed。",
-          "渲染人类可读的 MEMORY.md 与会话启动块。"
+          "recall 只读相关 active，按新任务、主题切换和关键决策确定性召回。",
+          "候选由明确记住、持久决策、重复可靠证据、交接/压缩前触发，推断不自动生效。",
+          "audit 只报告；compact 经用户审核后来源才 archived，保留审计关系。"
         ],
         "key_files": [
           {
@@ -248,7 +253,7 @@
         "name": "自适应专家编排与同文件锁",
         "layer": "core",
         "path": "skills/programmer-workflow/scripts/lib/orchestration.py",
-        "role": "验证代码/文档工单、派生同文件串行依赖、管理工作区逻辑互斥锁和机械证据，宿主负责实际模型调用。",
+        "role": "验证 lead/routine/complex 三类执行工单，按 code/docs/prototype/reviewer 动态选择专家 Skill，派生同文件串行依赖并管理机械证据。",
         "responsibilities": [
           "相同写文件按工单顺序排队，后一工单只有在前一工单 completed 后才能取锁。",
           "多文件按规范路径一次性加锁，失败回滚；base/final SHA-256 防止旧快照覆盖。",
@@ -259,11 +264,11 @@
           "reopen 由独立的 rework_count 限流；review_round 只作审计计数，不复位、不当返工预算。",
           "abandon 对空目标集合是 no-op，并拒绝 delivered/ready_for_review；票级 abandon 只清理 owner 匹配的锁。",
           "默认 adaptive（设置开关默认开启）：简单任务单 Agent；off 时对复杂/可分离需求只提示可开启并说明成本/收益，不静默开启、不改 config；always 让复杂任务始终编排。",
-          "code/docs 默认模型写入工单，complex 工单按用户 escalation 配置升级，Lead 只做 routine/complex 有限分类。"
+          "旧 lead/code/docs/reviewer/escalation 配置确定性迁移为 lead/routine/complex；专家 Skill 独立映射，评审固定由 complex 执行。"
         ],
         "key_files": [
           { "path": "skills/programmer-workflow/scripts/lib/orchestration.py", "purpose": "工单、队列、锁与评审状态" },
-          { "path": "skills/programmer-workflow/references/orchestration.md", "purpose": "Lead 与宿主调度协议" }
+          { "path": "skills/programmer-leader/references/orchestration.md", "purpose": "Leader 与宿主调度协议" }
         ],
         "depends_on": ["cli"],
         "used_by": ["skill-protocol", "dsh-plugin"],
@@ -272,23 +277,28 @@
       },
       {
         "id": "expert-skills",
-        "name": "程序与文档执行专家",
+        "name": "Leader 与执行专家能力层",
         "layer": "interface",
         "path": "skills",
-        "role": "本期只提供程序修改和文档编辑两项专家 Skill，以及 Kimi 的两个 Worker 和只读 Reviewer 角色。",
+        "role": "Leader 与代码、文档、原型、评审专家平级管理，Agent 通过工单加载专家 Skill；插件功能不进入角色准则。",
         "responsibilities": [
-          "专家只接收最小工单，取锁后重读最新文件，不自行扩大范围或向用户提问。",
-          "Kimi 模型由 secondary_model 池与逐次调用选择，不在 Agent frontmatter 写 model。",
-          "DSH 通过 fresh spawn 和原生 provider/model/reasoning_effort 路由。"
+          "Leader 独占需求、分派、执行级别选择、集成和最终交付。",
+          "代码专家包含工程理解、日志插桩、分诊、修复验证和回退。",
+          "评审只读；执行专家不重新解释需求、不向用户提问、不扩大范围。"
         ],
         "key_files": [
-          { "path": "skills/programmer-code-editor/SKILL.md", "purpose": "程序修改专家" },
-          { "path": "skills/programmer-docs-editor/SKILL.md", "purpose": "文档编辑专家" },
-          { "path": "agents/reviewer.md", "purpose": "只读语义评审" }
+          { "path": "skills/programmer-leader/SKILL.md", "purpose": "Leader 专家" },
+          { "path": "skills/programmer-code-editor/SKILL.md", "purpose": "代码与调试专家" },
+          { "path": "skills/programmer-docs-editor/SKILL.md", "purpose": "文档专家" },
+          { "path": "skills/programmer-prototype-designer/SKILL.md", "purpose": "原型专家" },
+          { "path": "skills/programmer-reviewer/SKILL.md", "purpose": "只读语义评审" },
+          { "path": "agents/leader.md", "purpose": "Leader 绑定" },
+          { "path": "agents/executor.md", "purpose": "普通执行绑定" },
+          { "path": "agents/complex-executor.md", "purpose": "复杂执行绑定" }
         ],
         "depends_on": ["orchestration"],
         "used_by": ["skill-protocol"],
-        "evidence": ["skills/programmer-code-editor/SKILL.md", "skills/programmer-docs-editor/SKILL.md", "agents"],
+        "evidence": ["skills/programmer-leader/SKILL.md", "skills/programmer-code-editor/SKILL.md", "skills/programmer-docs-editor/SKILL.md", "skills/programmer-prototype-designer/SKILL.md", "skills/programmer-reviewer/SKILL.md", "agents"],
         "confidence": "high"
       },
       {
@@ -668,14 +678,15 @@
         "role": "DeepSeek Harness Host/Client：设置页、余额路由、/screenshot 直命令、环境预检与两阶段迁移。",
         "responsibilities": [
           "Client 侧注册 settings.section 页面，切换宿主时读取对应配置/记忆路径；显示两个迁移阶段和未适配原因。",
-          "GET /programmer-workflow/balance：调用 deepseekAccount.getBalance，30 秒缓存，不返回凭据",
+          "GET /programmer-workflow/balance：返回官方钱包/页面链接和 sessionPersistence 的真实 token 聚合，30 秒余额缓存，不返回凭据或会话正文",
+          "usage.js 按会话偏移增量扫描，跳过继承事件；缓存仅计数，冷扫描显示进度，失败标记 partial。",
           "为 DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 解析各自独立的数据根并读写各自的 config.json。",
           "提供 /programmer-workflow/status?host=、/config?host=、plugin-migration/prepare、legacy-import、migration/prepare 路由。",
           "提供 pluginData/legacy/external override/工作区记忆边界状态，不用 .dsh Junction 推断插件迁移完成。",
           "提供 workflowMode 枚举、严格写入校验和旧 requireRunConsent 的安全读取兼容（不提升为 full-authority）。",
           "注册 /screenshot 与 /截图，直接运行 bundled companion.py，不经过模型回合",
           "第一阶段：清单、SHA-256、独立备份、冲突保护和目标脚本；第二阶段：仅在第一阶段 completed+verified 后准备。",
-          "首次加载把主 Skill 与程序/文档专家 Skill 复制到 <DSH_HOME>/skills，并复用同一份 CLI",
+          "首次加载把总则、Leader 与代码/文档/原型/评审专家 Skill 复制到 <DSH_HOME>/skills，并复用同一份 CLI",
           "通过原生 agent/pre-step 添加可选话术提示，异常 fail-open，不保存原始 prompt"
         ],
         "key_files": [
@@ -686,6 +697,10 @@
           {
             "path": "dsh-plugin/client.js",
             "purpose": "Client：设置页、workflowMode、宿主切换与两阶段迁移 UI"
+          },
+          {
+            "path": "dsh-plugin/usage.js",
+            "purpose": "只读会话用量聚合、继承去重与增量缓存"
           },
           {
             "path": "dsh-plugin/migration.html",
@@ -1418,7 +1433,7 @@
             "actor": "Agent",
             "action": "快速澄清",
             "target": "询问卡",
-            "detail": "平台、受众、风格、必须内容；最多 3 个问题，其余先假设。",
+            "detail": "平台、受众、风格、必须内容一轮问全，不设轮内数量上限；能确认的不再询问。",
             "evidence": "prototype.md"
           },
           {
@@ -1747,7 +1762,7 @@
       },
       {
         "id": "balance",
-        "name": "左下角账号余额",
+        "name": "左下角余额与真实用量",
         "summary": "Client 轮询 balance 路由；Host 缓存 30 秒并调用官方账号服务。",
         "steps": [
           {
@@ -1773,8 +1788,9 @@
           }
         ],
         "artifacts": [
-          "余额条",
-          "钱包 JSON"
+          "账户摘要卡与上浮浮层",
+          "钱包 JSON + 会话用量聚合 JSON",
+          "仅含计数的增量缓存"
         ],
         "failure_modes": [
           "未登录",
@@ -2533,7 +2549,7 @@
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
       "summary": "把用户的 8 条工作流需求落成可安装的 Skill/Plugin：记忆审批、卡壳升级、调试闭环、工程文档、设计原型与统一询问协议。",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
@@ -2588,7 +2604,7 @@
         "domain": "workflow",
         "status": "implemented",
         "priority": "P0",
-        "summary": "主 Agent 对简单任务直接执行，复杂任务才拆分给程序修改与文档编辑专家，并按宿主能力选择 Worker/Reviewer 模型。默认 adaptive（设置开关默认开启）；off 时对复杂/可分离需求只提示可开启并说明优缺点，不静默开启；always 让复杂任务始终编排。Lead 始终用宿主当前主模型；lead 路由只是偏好，填错只警告、不阻断编排初始化。",
+        "summary": "Agent 只有 lead/routine/complex 三类；Leader 汇总需求与交付，普通/复杂执行可并行，按工单加载代码、文档、原型或评审 Skill。旧五角色配置确定性迁移，同文件仍按队列、锁和哈希串行；简单任务直接处理。",
         "user_value": "减少重复验证和全对话传递，同时保留专业执行与最终质量门。",
         "entry_points": ["agentOrchestrationMode", "companion.py orchestration init"],
         "user_flow": ["Lead 澄清并计划", "用户批准", "专家按工单执行", "Lead 集成检查", "Reviewer 一次语义评审"],
@@ -2652,13 +2668,14 @@
       },
       {
         "id": "f-habit",
-        "name": "用户习惯采集与审批",
+        "name": "记忆召回、候选与审核归档",
         "domain": "memory",
         "status": "implemented",
         "priority": "P0",
-        "summary": "从工程证据与（可选）对话记录归纳习惯，逐条写入 proposed，由用户保留/修改/拒绝后才 active。",
+        "summary": "启动只读 active，新任务按需 memory recall；明确记住、持久决策、重复证据与交接前形成 proposed，用户审核后生效，compact 经审核才归档来源。",
         "user_value": "不用重复交代写作与协作偏好，同时保留最终控制权。",
         "entry_points": [
+          "companion.py memory recall",
           "companion.py scan",
           "companion.py memory propose",
           "companion.py memory review"
@@ -2836,7 +2853,7 @@
         "domain": "guidance",
         "status": "implemented",
         "priority": "P0",
-        "summary": "优先用宿主的选项工具；每个问题 2–4 个具体选项 + “其他（我来说明）”，最多 3 个问题，推荐项在前。",
+        "summary": "复杂需求一轮问全，不设轮内问题数量上限；每题一个决定、2–4 个具体选项 + “其他（我来说明）”，推荐项在前。宿主结构化工具容量不足时使用同一轮完整文本问卷。",
         "user_value": "少打字、可比较、保留自由回答。",
         "entry_points": [
           "references/ask.md"
@@ -3945,40 +3962,45 @@
       },
       {
         "id": "f-balance",
-        "name": "左下角账号余额",
+        "name": "左下角余额与真实用量",
         "domain": "tools",
         "status": "implemented",
         "priority": "P1",
-        "summary": "sidebar.footer.action 的余额条位于账号栏上方；Host 路由调用 deepseekAccount.getBalance，30 秒缓存，页面隐藏时暂停轮询，点击立即刷新。",
-        "user_value": "不用打开账号页就能看到余额。",
+        "summary": "sidebar.footer.action 的两行账户卡显示官方余额和本机会话今日/近7日 tokens；悬停/聚焦浮层显示钱包、今日/近7日/累计请求数与扫描进度，主卡打开官方完整用量，独立按钮刷新。",
+        "user_value": "不用离开 DSH 即可同时掌握余额和真实 token 用量，费用明细可跳转官方页面。",
         "entry_points": [
-          "DSH 左下角余额条",
+          "DSH 左下角账户摘要卡",
           "GET /programmer-workflow/balance"
         ],
         "user_flow": [
           "页面加载",
-          "轮询",
-          "显示币种/金额",
-          "点击刷新"
+          "后台增量扫描会话 usage",
+          "两行显示余额和今日/近7日 tokens",
+          "悬停/聚焦查看摘要",
+          "主卡打开官方用量或独立刷新"
         ],
         "inputs": [
           "balanceDisplay",
           "balanceRefreshSeconds"
         ],
         "outputs": [
-          "余额条",
-          "钱包 JSON"
+          "账户摘要卡与上浮浮层",
+          "钱包 JSON + 会话用量聚合 JSON",
+          "仅含计数的增量缓存"
         ],
         "dependencies": [
           "dsh-plugin",
           "config"
         ],
         "tests": [
-          "真实 DSH 路由返回余额"
+          "真实 DSH 路由返回余额",
+          "会话 usage 继承去重、增量扫描与缓存隐私",
+          "Client 主卡跳转、独立刷新和浮层交互"
         ],
         "evidence": [
           "client.js BalanceChip",
-          "index.js getBalancePayload"
+          "index.js getBalancePayload",
+          "usage.js UsageAggregator"
         ],
         "confidence": "high"
       },

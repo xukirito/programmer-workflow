@@ -6,40 +6,41 @@ Review-first working memory, stall recovery, instrumented debugging, offline arc
 design prototypes for coding agents — portable across DeepSeek Harness, Kimi Code, CodeBuddy, Claude Code,
 Cursor and Codex.
 
-[![version](https://img.shields.io/badge/version-0.2.0--preview-orange)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.2.1--preview-orange)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#compatibility)
 
-> **v0.2.0 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
+> **v0.2.1 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
 > Config fields, review contracts and the DSH client bundle may still change. Real-host migration has not
 > been verified by this plugin; see [Compatibility](#compatibility) and [docs/Migration.html](docs/Migration.html).
 
 ## What it does
 
-- **Approval-gated memory** — inferred habits stay `proposed` until you approve them; only `active`
-  entries are injected at session start. DSH/Kimi boot has a character budget and reviewed compaction.
-- **Adaptive expert orchestration** — the default is `adaptive` (the "Enable agent orchestration" switch is on):
-  simple tasks stay direct; complex separable work uses the main Lead plus code/document experts with fresh minimal
-  contexts, one semantic review and bounded escalation. Worker/reviewer routes are configurable. In `off`, complex
-  requests only trigger a suggestion with pros/cons — never a silent enable. `always` keeps complex work orchestrated
-  without the per-task worth-it decision (simple tasks still stay direct).
-- **Same-file write mutex** — workers modifying one file enter an ordered queue, acquire ownership and re-read the
-  latest hash before editing; regression and integration checks protect earlier behavior.
+- **Full memory lifecycle** — boot reads only `active`; relevant entries are recalled per task. Explicit
+  remember requests, durable decisions, repeated evidence and handoffs create candidates, but inferred habits
+  stay `proposed`. Compaction/archive requires review and never happens merely because time passed.
+- **Three agent classes + dynamic experts** — only `lead`, `routine`, and `complex` exist. The leader
+  coordinates requirements and delivery; routine/complex executors may run in parallel and load code,
+  docs, prototype or reviewer Skills per ticket. Legacy five-role routes migrate deterministically;
+  same-file writes keep ordered locking and hash evidence.
 - **Incremental project context** — architecture, feature, hardware, protocol, SDK and API summaries carry evidence
   hashes. Boot reads only the short index; verified changes update only affected topics.
 - **Opt-in prompt coaching** — local checks suggest missing request elements; the user rewrites or continues without storing or automatically rewriting the prompt.
 - **Plan / full-authority workflow** — `plan` writes `plan.md` / `plan.html` and waits for your approval;
   `full-authority` skips routine approvals but still confirms destructive operations. This is plugin policy,
   never a replacement for the host's own permissions.
-- **Stall recovery** — after repeated failures, stop guessing and choose between industry practice,
-  instrumented debugging, re-interpretation or scope reduction.
+- **Complete questioning and stall recovery** — complex requirements are clarified in one round with no
+  artificial question cap; if the structured tool is too small, one complete text questionnaire is used instead.
+  Repeated rejection counts as failed attempts and triggers a stop plus concrete direction choices.
 - **Debug loop** — tagged logs, captured output, `TRIAGE.md`, and one hypothesis at a time.
 - **Environment preflight** — probe the workspace OS/shell/commands once, cache it, and check an
   executable before `run`; a cross-OS target is never executed locally.
 - **Screenshot / model vision / clipboard** — `/screenshot` or `/截图` captures a named window or
   screen and copies the PNG; the Agent reads text with the model's own vision capability, never local OCR.
-- **DSH balance chip** — the current account balance above the account row; it never returns credentials.
+- **DSH balance and real usage** — two lines show official wallets and today/last-7-day tokens. Hover/focus
+  opens request details; the card opens official usage and a separate button refreshes. Incremental session-log
+  counters contain no prompt/response bodies or credentials and never estimate cost.
 - **Offline docs and prototypes** — `Architecture.html`, `Features.html` and `Prototype.html` are
   single-file, searchable, reviewable HTML; `localStorage` keeps review state and exports JSON.
 
@@ -164,7 +165,9 @@ python "<skill>/scripts/companion.py" settings --host kimi --workspace . --open
 - The page defaults to the startup host and can switch DeepSeek Harness / Kimi Code / CodeBuddy. Every API
   request names a host explicitly; an unknown host is a 400 and never falls back to DSH.
 - Values are written to `<host-home>/programmer-workflow/config.json`; a rejected save returns field-level
-  errors and never silently replaces the draft with defaults.
+  errors and never silently replaces the draft with defaults. A successful save is read back and shows its
+  actual `configPath`. Server identity includes protocol/host/config-root fingerprint, so a stale fixed-port
+  service is never reused; launchers fall back to a correct random-port instance.
 - The page only **prepares** migration/rollback scripts. It never executes a migration, rollback or batch file.
 - `--port 0` picks a random free port. Stop the background task (or press Ctrl+C); config, memory and
   migration state are kept.
@@ -255,7 +258,7 @@ Tests use temporary homes; they never write into real host memory. Regenerate ge
 
 ## Version and release
 
-- Current: `v0.2.0` preview; **no GitHub Release or tag yet**.
+- Current: `v0.2.1` preview; **no GitHub Release or tag yet**.
 - Changelog: [CHANGELOG.md](CHANGELOG.md).
 - Before a release: all tests green, real-data migration verified, compatibility matrix updated, no personal
   paths or credentials in the tree.

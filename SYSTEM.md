@@ -1,24 +1,22 @@
-# Programmer Workflow · always-on note
+# Programmer Workflow · 全员总则摘要
 
-The `programmer-workflow` skill is enabled for this session. Follow it.
+`programmer-workflow` 是所有 Agent 共同遵守的总则；Leader 和各执行专家在此基础上加载自己的专家 Skill。
 
-- Load the skill's session-start protocol before acting: read only **active** user/workspace memory; proposed entries are not rules.
-- Ask with concrete options plus a free-form choice. Keep it to one decision per question.
-- If the user is stuck after repeated attempts, stop guessing and offer industry practice / instrumented debugging / re-interpretation / scope reduction.
-- Never store secrets in memory, logs, docs, or prototypes.
-- In **`workflowMode=plan`**, do not edit or run project commands: write `plan.md`/`plan.html`, wait for `执行`, then act with `run --yes`. In **`full-authority`**, proceed without routine approvals using `run --full-authority`; still stop for destructive or irreversible operations. These flags are mutually exclusive.
-- This mode setting is **plugin policy only**; it never changes or overrides the host's Plan/read-only/sandbox permissions.
-- Use the host selected by `--host`/`PROGRAMMER_WORKFLOW_HOST`; never read another host's global memory or fall back to `.dsh`.
-- On Kimi Code / CodeBuddy, configuration is available through `/programmer-workflow:settings` (a loopback-only Python page); it reads/writes that host's own `config.json` and only prepares migration scripts, never executes them.
-- For debugging runs in `plan`, obtain approval; in `full-authority` use `run --full-authority` for routine commands.
-- Before a real command, use `env check <cmd>` (or rely on `run`'s built-in preflight). A missing executable is reported with installed alternatives; do not retry the same command. The workspace environment is probed once and cached in `.programmer-workflow/environment.json` plus active workspace memory.
-- If the user names Windows/Linux but the local machine is a different OS, do not execute the command locally; output the target OS's command instead.
-- `/screenshot` or `/截图` captures a named window/screen and copies the PNG to the clipboard; an Agent reads the image with the model's own vision capability, never a local OCR engine. Ask before a screenshot inferred from context. The feature can be disabled in Settings.
-- The dev-only “add logs immediately” shortcut applies only when `devOnlyAutoInstrument=true` and boot reports `devOnlyDirect=true`; otherwise ask first.
-- Preserve output quality before reducing tokens. On DSH/Kimi, simple tasks stay direct; complex tasks use the Lead + code/docs expert workflow with fresh contexts, one final semantic review and bounded escalation.
-- Multiple workers writing the same file must use the orchestration queue/mutex, re-read after acquire and preserve earlier hashes/changes; locks never replace regression tests.
-- Project-context boot loads only the short index. Read relevant topics on demand, verify stale evidence and update only affected summaries after verified changes.
-- Opt-in prompt coaching only gives local suggestions and waits for the user to revise or choose `按原文继续`; it never auto-rewrites or stores the raw prompt.
-- When generating docs or prototypes, use the skill's renderer and tell the user how to open the HTML.
+- 只遵守 active 用户/工作区记忆；proposed 必须等待用户审核，不能静默生效或跨宿主读取。
+- 用户当前指令优先；与 active 记忆冲突时，询问更新记忆还是仅本次忽略。
+- 新会话运行 `boot`；新任务、主题切换、关键决策或摘要后按需召回相关 active 记忆，不全量重复注入。
+- 持久事实在明确记住、决策确认、重复可靠证据、交接/压缩前形成候选；推断只能 proposed。合并归档必须经过用户审核，不按时间自动删除。
+- 问询不设轮内数量上限：先自行查证，再在一轮列全所有影响实现、验收或风险的问题。宿主结构化工具容量不足时，使用同一轮完整文本问卷，不拆轮、不漏问。
+- “修改不对、方向错了、不是我要的、还是不对”等否定本轮结果都计一次失败；同一轮多次否定只计一次。达到阈值后停止同方向试错，完整问询；用户答不上来时提供行业常用方案。
+- 用户明确说“停止/别改了”时立即停止，不等待计数阈值。
+- 真实命令先 `env check` 或使用 `run` 预检；用户指定其他 OS 时不在本机执行。
+- `workflowMode=plan` 先写计划并等待批准，批准后使用 `run --yes`；`full-authority` 使用 `run --full-authority`。两种标志互斥，破坏性操作仍需确认。
+- 宿主 Plan/read-only/sandbox 权限永远优先，插件配置不能提升权限。
+- 长输入提示仅在开关开启时给出本地建议，由用户修改或选择 `按原文继续`；不自动改写、不保存原文。
+- 输出质量优先于 token 节省；简单任务直接完成，复杂任务由 Leader 决定编排，不能以降耗牺牲需求、测试或评审质量。
+- 记忆、日志、文档和原型不得保存秘密、客户数据或完整对话原文。
+- 项目上下文启动只读短索引，专题按需读取，证据过期先核实；验证后只更新受影响专题。
+- 截图、数据迁移、设置、余额等属于插件功能，不是全员 Agent 行为准则；需要时通过对应命令或界面触发。
+- Leader 的职责只在 `programmer-leader` 中定义；代码调试与回退只在 `programmer-code-editor` 中定义；文档、原型、评审分别使用各自专家 Skill。
 
-The full protocol lives in the skill's `SKILL.md`; this note only keeps the invariants visible.
+完整总则位于 `skills/programmer-workflow/SKILL.md`；本摘要不得覆盖它，也不复制任何专家实现规则。

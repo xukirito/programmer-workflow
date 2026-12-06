@@ -22,8 +22,8 @@ name `dsh-plugin-programmer-workflow`. Before publishing, that bare name returns
 or local-package spec above. See `docs/Publish-NPM.md`.
 
 The nested `dsh-plugin/` directory is the implementation payload, not the install target.
-The root package includes `skills/programmer-workflow`, `skills/programmer-code-editor` and
-`skills/programmer-docs-editor`, so a fresh install also gets the CLI and both execution experts;
+The root package includes the universal workflow plus leader, code, docs, prototype and review
+role skills, so a fresh install also gets the CLI and every role entry point;
 Host startup copies missing skills into `<DSH_HOME>/skills/`.
 
 Remove an old `@local/programmer-workflow` bundle before installing this package; two bundles
@@ -34,10 +34,13 @@ must not declare the same `programmer-workflow` loader entry.
 - **Settings → 程序员工作流** with per-host tabs (DSH / Kimi / CodeBuddy) that read and
   write each host's **own** `programmer-workflow/config.json`; host tabs never share
   memory or config.
-- **Account balance chip** above the sidebar account row (`sidebar.footer.action`). The Host
-  route `GET /programmer-workflow/balance` calls `deepseekAccount.getBalance`, caches for 30s,
-  returns wallets only (no credentials), and pauses while the page is hidden. Disable or change
-  the refresh interval in Settings.
+- **Account balance and usage card** above the sidebar account row (`sidebar.footer.action`).
+  Two lines show the official wallet balance and today/last-7-day tokens; hover/focus opens a
+  summary with wallets, today/last-7-day/total requests and scan progress. The main card opens
+  the account-provided official usage URL, while a separate button refreshes. `usage.js` reads
+  `sessionPersistence` incrementally, skips inherited events and caches counters only (no prompt,
+  response body or credentials). `GET /programmer-workflow/balance` returns wallets, official links
+  and usage; it pauses while hidden and never estimates cost. Disable or change refresh in Settings.
 - **`/screenshot` and `/截图`**: run the bundled `companion.py` capture helper
   (Windows GDI; Linux native capture) and copy the PNG to the clipboard. An Agent reads
   the image with the model's vision capability; no local OCR engine is invoked. The
@@ -48,8 +51,11 @@ must not declare the same `programmer-workflow` loader entry.
   before spawning and refuses cross-OS targets.
 - **Workflow mode** enum (`plan` / `full-authority`) with safe migration from old
   `requireRunConsent` configs (missing/invalid → `plan`; old `false` is not promoted).
-- **Adaptive DSH/Kimi expert orchestration** with configurable native model routes, code/document
-  expert Skills, ordered same-file logical mutexes, hash checks and one bounded semantic review.
+- **Three-class DSH/Kimi orchestration**: `lead`, `routine`, and `complex` are the only agent/model
+  classes. `code/docs/prototype/reviewer` are ticket specializations loaded through expert Skills;
+  routine and complex executors can run in parallel, same-file writes keep ordered logical mutexes
+  and hash checks, and one complex executor performs the final read-only review. Legacy five-role
+  config migrates deterministically to the three routes.
 - **Project context and prompt coaching**: evidence-bound summary topics load on demand; the opt-in
   native `agent/pre-step` coach adds local suggestions without persisting or rewriting the raw prompt.
 - **Two-stage migration**:
@@ -68,7 +74,8 @@ must not declare the same `programmer-workflow` loader entry.
 
 ```text
 index.js                 Host: per-host roots/config/status + prepare routes
-client.js                Client: settings page and two-stage migration UI
+client.js                Client: settings, balance/usage card and migration UI
+usage.js                 Host: incremental real session-token aggregation and counter-only cache
 migration.html           DSH/Kimi migration tutorial (synced to docs/Migration.html)
 dsh-migration-tools/     Bundled DSH runtime migration/rollback scripts
 ```
@@ -78,6 +85,7 @@ dsh-migration-tools/     Bundled DSH runtime migration/rollback scripts
 | Route | Purpose |
 |---|---|
 | `GET /programmer-workflow/status?host=dsh` | Per-host status; `hosts` lists registry entries |
+| `GET /programmer-workflow/balance?host=dsh` | Official wallets/links plus real session usage; no credentials or conversation bodies |
 | `GET|POST /programmer-workflow/config?host=kimi` | Read/save that host's own config; invalid writes return HTTP 400 |
 | `POST /programmer-workflow/plugin-migration/prepare` | Stage 1 preflight/backup/state + launcher |
 | `POST /programmer-workflow/plugin-migration/legacy-import` | One-time import of the pre-isolation shared root; refuses overwrite on conflict and rejects any DSH-memory source from a non-DSH host |

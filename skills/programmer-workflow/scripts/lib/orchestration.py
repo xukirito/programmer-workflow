@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .common import (
-    ORCHESTRATION_ROLE_NAMES,
+    ORCHESTRATION_SPECIALIZATIONS,
     atomic_write_json,
     ensure_dir,
     load_plugin_config,
@@ -125,9 +125,13 @@ def _normalize_ticket(workspace: Path, raw: Any, index: int) -> dict[str, Any]:
     ticket_id = str(raw.get("ticket_id") or "").strip()
     if not TICKET_ID.match(ticket_id):
         raise OrchestrationError(f"invalid ticket id: {ticket_id!r}")
-    role = str(raw.get("role") or "").strip().lower()
-    if role not in ("code", "docs"):
-        raise OrchestrationError(f"ticket {ticket_id}: role must be code or docs")
+    legacy_role = str(raw.get("role") or "").strip().lower()
+    specialization = str(raw.get("specialization") or legacy_role).strip().lower()
+    if specialization not in ORCHESTRATION_SPECIALIZATIONS:
+        raise OrchestrationError(f"ticket {ticket_id}: specialization must be one of {', '.join(ORCHESTRATION_SPECIALIZATIONS)}")
+    execution_class = str(raw.get("execution_class") or raw.get("difficulty") or "routine").strip().lower()
+    if execution_class not in ("routine", "complex"):
+        raise OrchestrationError(f"ticket {ticket_id}: execution_class must be routine or complex")
     goal = str(raw.get("goal") or "").strip()
     if not goal:
         raise OrchestrationError(f"ticket {ticket_id}: goal is required")
@@ -135,18 +139,15 @@ def _normalize_ticket(workspace: Path, raw: Any, index: int) -> dict[str, Any]:
     if not write_files:
         raise OrchestrationError(f"ticket {ticket_id}: write_files is required")
     config = load_plugin_config(workspace)
-    default_skill = config["agentOrchestrationRoles"][role]["skill"]
+    default_skill = config["agentOrchestrationSkills"][specialization]
     skill = str(raw.get("skill") or default_skill).strip()
     if not skill:
         raise OrchestrationError(f"ticket {ticket_id}: expert skill is required")
     route = raw.get("model_route") or {}
     if not isinstance(route, dict):
         raise OrchestrationError(f"ticket {ticket_id}: model_route must be an object")
-    difficulty = str(raw.get("difficulty") or "routine").strip().lower()
-    if difficulty not in ("routine", "complex"):
-        raise OrchestrationError(f"ticket {ticket_id}: difficulty must be routine or complex")
     if not any(str(route.get(field) or "").strip() for field in ("provider", "model", "effort")):
-        route = role_route(workspace, role, difficulty)
+        route = role_route(workspace, specialization, execution_class)
     provider = str(route.get("provider") or "").strip()
     model = str(route.get("model") or "").strip()
     host = str(raw.get("host") or config.get("host") or "").strip().lower()
@@ -156,9 +157,11 @@ def _normalize_ticket(workspace: Path, raw: Any, index: int) -> dict[str, Any]:
         raise OrchestrationError(f"ticket {ticket_id}: DSH provider/model must be paired")
     return {
         "ticket_id": ticket_id,
-        "role": role,
+        "specialization": specialization,
+        "role": specialization,
         "host": host,
-        "difficulty": difficulty,
+        "execution_class": execution_class,
+        "difficulty": execution_class,
         "goal": goal[:4000],
         "must_keep": _strings(raw.get("must_keep")),
         "must_not": _strings(raw.get("must_not")),
@@ -244,8 +247,9 @@ def create_run(workspace: Path, spec: Any) -> dict[str, Any]:
         "difficulty": difficulty,
         "lead_route": lead_route,
         "lead_route_warnings": lead_warnings,
-        "reviewer_route": role_route(workspace, "reviewer"),
-        "escalation_route": role_route(workspace, "escalation"),
+        "reviewer_route": role_route(workspace, "reviewer", "complex"),
+        "reviewer_execution_class": "complex",
+        "escalation_route": role_route(workspace, "complex"),
         "max_workers": int(config.get("agentOrchestrationMaxWorkers", 3)),
         "created_at": now_iso(),
         "updated_at": now_iso(),
@@ -877,24 +881,35 @@ def should_escalate(workspace: Path, run_id: str, ticket_id: str) -> bool:
 
 
 def role_route(workspace: Path, role: str, difficulty: str = "routine") -> dict[str, str]:
-    if role not in ORCHESTRATION_ROLE_NAMES:
-        raise OrchestrationError(f"unknown role: {role}")
+    requested_role = str(role or "").strip().lower()
     if difficulty not in ("routine", "complex"):
         raise OrchestrationError("difficulty must be routine or complex")
+    aliases = {"code": "code", "docs": "docs", "prototype": "prototype", "reviewer": "reviewer"}
+    if requested_role in aliases:
+        specialization = aliases[requested_role]
+        execution_class = "complex" if requested_role == "reviewer" else difficulty
+    elif requested_role in ("routine", "complex"):
+        specialization = ""
+        execution_class = requested_role
+    elif requested_role == "escalation":
+        specialization = ""
+        execution_class = "complex"
+    elif requested_role == "lead":
+        specialization = ""
+        execution_class = "lead"
+    else:
+        raise OrchestrationError(f"unknown role or specialization: {role}")
     config = load_plugin_config(workspace)
-    route = dict(config["agentOrchestrationRoles"][role])
-    selected_role = role
-    if role in ("code", "docs") and difficulty == "complex":
-        escalation = config["agentOrchestrationRoles"]["escalation"]
-        if escalation.get("model"):
-            for field in ("provider", "model", "effort"):
-                route[field] = escalation.get(field) or ""
-            selected_role = "escalation"
+    route = dict(config["agentOrchestrationRoles"][execution_class])
+    selected_role = execution_class
     if route["provider"] and not route["model"]:
         raise OrchestrationError(f"role {selected_role}: provider requires a model")
     if config.get("host") == "dsh" and route["model"] and not route["provider"]:
         raise OrchestrationError(f"role {selected_role}: DSH provider/model must be paired")
-    route["requested_role"] = role
+    route["requested_role"] = requested_role
     route["selected_role"] = selected_role
-    route["difficulty"] = difficulty
+    route["difficulty"] = execution_class if execution_class in ("routine", "complex") else "routine"
+    route["execution_class"] = execution_class
+    route["specialization"] = specialization
+    route["skill"] = config["agentOrchestrationSkills"].get(specialization, "") if specialization else ""
     return route

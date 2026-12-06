@@ -369,7 +369,9 @@ class OrchestrationTests(unittest.TestCase):
         loaded = o._load_run(self.ws, run["run_id"])
         self.assertEqual(loaded["tickets"][0]["model_route"]["model"], "code-default")
         self.assertEqual(loaded["tickets"][1]["model_route"]["model"], "strong-default")
-        self.assertEqual(o.role_route(self.ws, "code", "complex")["selected_role"], "escalation")
+        self.assertEqual(o.role_route(self.ws, "code", "complex")["selected_role"], "complex")
+        self.assertEqual(o.role_route(self.ws, "code", "complex")["execution_class"], "complex")
+        self.assertEqual(o.role_route(self.ws, "code", "complex")["specialization"], "code")
         complex_run = o.create_run(self.ws, {
             "goal": "run-level difficulty", "difficulty": "complex",
             "tickets": [{"ticket_id": "inherited", "role": "code", "goal": "hard", "write_files": ["third.txt"]}],
@@ -381,6 +383,12 @@ class OrchestrationTests(unittest.TestCase):
     def test_role_routes_and_expert_files(self) -> None:
         route = o.role_route(self.ws, "code")
         self.assertEqual(route["skill"], "programmer-code-editor")
+        self.assertEqual(route["execution_class"], "routine")
+        prototype = o.role_route(self.ws, "prototype")
+        self.assertEqual(prototype["skill"], "programmer-prototype-designer")
+        reviewer = o.role_route(self.ws, "reviewer")
+        self.assertEqual(reviewer["skill"], "programmer-reviewer")
+        self.assertEqual(reviewer["execution_class"], "complex")
         config_dir = Path(os.environ["PROGRAMMER_WORKFLOW_GLOBAL"])
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / "config.json").write_text(json.dumps({
@@ -388,9 +396,9 @@ class OrchestrationTests(unittest.TestCase):
         }), encoding="utf-8")
         with self.assertRaises(o.OrchestrationError):
             o.role_route(self.ws, "code")
-        for name in ("programmer-code-editor", "programmer-docs-editor"):
+        for name in ("programmer-code-editor", "programmer-docs-editor", "programmer-prototype-designer", "programmer-reviewer", "programmer-leader"):
             self.assertTrue((ROOT / "skills" / name / "SKILL.md").is_file())
-        for name in ("code-worker", "docs-worker", "reviewer"):
+        for name in ("leader", "executor", "complex-executor"):
             text = (ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
             self.assertNotRegex(text.split("---", 2)[1], r"(?m)^model:")
 

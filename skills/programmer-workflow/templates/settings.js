@@ -34,16 +34,26 @@
     'docsEnabled', 'prototypeEnabled', 'migrationActionEnabled', 'screenshotEnabled',
     'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled'
   ]
-  var ROLE_NAMES = ['lead', 'code', 'docs', 'reviewer', 'escalation']
-  var ROLE_FIELDS = ['provider', 'model', 'effort', 'skill']
+  var ROLE_NAMES = ['lead', 'routine', 'complex']
+  var ROLE_FIELDS = ['provider', 'model', 'effort']
   var ROLE_LABELS = {
-    lead: 'lead · PM / 需求汇总', code: 'code · 程序修改执行 Agent',
-    docs: 'docs · 文档编辑执行 Agent', reviewer: 'reviewer · 语义评审 Agent',
-    escalation: 'escalation · 复杂任务升级 Agent'
+    lead: 'leader · 经理 / 需求与交付', routine: 'routine · 普通执行 Agent',
+    complex: 'complex · 复杂执行 Agent'
   }
   var ROLE_FIELD_LABELS = {
     provider: 'Provider（仅 DSH 使用）', model: '默认模型（Kimi alias / DSH model）',
-    effort: '默认推理强度', skill: '专家 Skill'
+    effort: '默认推理强度'
+  }
+  var ROLE_HINTS = {
+    lead: '通常留空，使用当前主会话模型；仅在需要记录偏好时填写，不会自动切换主模型。',
+    routine: '适合边界清晰、低耦合任务，可填响应较快、成本较低的执行模型。',
+    complex: '适合架构、高风险、复杂契约和普通执行失败后的升级；最终语义评审也使用该路由，建议选择推理更强的模型。'
+  }
+
+  function roleFieldPlaceholder(host, field) {
+    if (field === 'provider') return host === 'kimi' ? '仅 DSH 使用' : '例如 deepseek-official（以宿主允许列表为准）'
+    if (field === 'model') return host === 'kimi' ? '例如 kimi-code/k3.1-pro（须为 models 中已配置 alias）' : '例如 deepseek-flash（以宿主允许列表为准）'
+    return '例如 low / medium / high（按宿主支持填写）'
   }
 
   var state = {
@@ -576,6 +586,11 @@
     all('[data-expert-host]').forEach(function (node) {
       node.hidden = data.host !== 'dsh' && data.host !== 'kimi'
     })
+    all('[data-model-guide-link]').forEach(function (node) {
+      node.addEventListener('click', function () {
+        window.location.assign('/model-guide?host=' + encodeURIComponent(state.host))
+      })
+    })
     renderHeader(data)
     renderHostTabs(data)
     fillForm(data.config)
@@ -748,8 +763,9 @@
         el.save.textContent = '保存设置'
       }
       applyState(payload.state)
-      setSaveState('success', '已保存到 ' + hostLabel(state.host) + ' 的独立 config.json')
-      toast('已保存到 ' + hostLabel(state.host) + ' 的独立 config.json', 'success')
+      var savedMessage = '已保存到 ' + hostLabel(state.host) + '：' + (payload.configPath || state.data.paths.configPath)
+      setSaveState('success', savedMessage)
+      toast(savedMessage, 'success')
     }, function (error) {
       state.saving = false
       if (el.save) {
@@ -999,6 +1015,10 @@
       title.className = 'pwf-step-title'
       title.textContent = ROLE_LABELS[role] || role
       card.appendChild(title)
+      var roleHelp = document.createElement('p')
+      roleHelp.className = 'pwf-help'
+      roleHelp.textContent = ROLE_HINTS[role]
+      card.appendChild(roleHelp)
       var grid = document.createElement('div')
       grid.className = 'pwf-field-grid'
       ROLE_FIELDS.forEach(function (field) {
@@ -1014,6 +1034,7 @@
         input.setAttribute('data-role-input', '')
         input.setAttribute('data-role', role)
         input.setAttribute('data-role-field', field)
+        input.placeholder = roleFieldPlaceholder(state.host, field)
         label.htmlFor = input.id
         wrap.appendChild(label)
         wrap.appendChild(input)
@@ -1035,10 +1056,12 @@
   // host ignores.
   function updateRoleProviderFields(host) {
     var kimi = host === 'kimi'
+    all('[data-role-input]').forEach(function (node) {
+      node.placeholder = roleFieldPlaceholder(host, node.getAttribute('data-role-field'))
+    })
     all('[data-role-input][data-role-field="provider"]').forEach(function (node) {
       node.disabled = kimi
       node.title = kimi ? 'Kimi 不使用 provider；请在 model 填 secondary_model 池 alias。' : ''
-      node.placeholder = kimi ? '仅 DSH 使用' : ''
     })
     all('[data-role-provider-hint]').forEach(function (node) {
       node.textContent = kimi
@@ -1124,9 +1147,16 @@
       })
     })
     all('[data-section-link]').forEach(function (link) {
-      link.addEventListener('click', function () {
+      link.addEventListener('click', function (event) {
+        event.preventDefault()
         all('[data-section-link]').forEach(function (other) { other.removeAttribute('aria-current') })
         link.setAttribute('aria-current', 'location')
+        var target = byId('pwf-section-' + link.getAttribute('data-section-link'))
+        if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' })
+        if (state.token && window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search + '#token=' + encodeURIComponent(state.token))
+        }
+        updateNav()
       })
     })
     el.save.addEventListener('click', save)

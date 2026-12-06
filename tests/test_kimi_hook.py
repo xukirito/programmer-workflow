@@ -48,6 +48,34 @@ class KimiSettingsHookTests(unittest.TestCase):
         self.assertEqual(kwargs["stdout"], hook.subprocess.DEVNULL)
         self.assertNotIn("--open", command)
 
+    def test_stale_fixed_port_falls_back_to_discovered_random_server(self) -> None:
+        with mock.patch.object(hook, "_read_payload", return_value={"cwd": str(self.workspace)}), \
+             mock.patch.object(hook, "_server_ready", return_value=False), \
+             mock.patch.object(hook, "_discover_server", side_effect=[None, 9123]), \
+             mock.patch.object(hook, "_spawn") as spawn, \
+             mock.patch.object(hook.time, "sleep", return_value=None):
+            self.assertEqual(hook.main(), 0)
+        self.assertEqual(spawn.call_count, 2)
+        self.assertEqual(spawn.call_args_list[0][0][2], hook.PORT)
+        self.assertEqual(spawn.call_args_list[1][0][2], 0)
+
+    def test_health_rejects_older_settings_api(self) -> None:
+        class FakeResponse:
+            status = 200
+            def read(self):
+                return json.dumps({
+                    "ok": True, "application": "programmer-workflow", "apiVersion": 1,
+                    "host": "kimi", "configRootHash": "root",
+                }).encode("utf-8")
+        class FakeConnection:
+            def __init__(self, *args, **kwargs): pass
+            def request(self, *args): pass
+            def getresponse(self): return FakeResponse()
+            def close(self): pass
+        with mock.patch.object(hook.http.client, "HTTPConnection", FakeConnection), \
+             mock.patch.object(hook, "_root_hash", return_value="root"):
+            self.assertIsNone(hook._health(hook.PORT))
+
     def test_payload_parser_ignores_invalid_input(self) -> None:
         with mock.patch.object(hook.sys, "stdin", io.StringIO("not-json")):
             self.assertEqual(hook._read_payload(), {})

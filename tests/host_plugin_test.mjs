@@ -44,6 +44,10 @@ mod.apply(ctx)
 assert.ok(handlers['/programmer-workflow/config'])
 assert.ok(handlers['/programmer-workflow/status'])
 assert.ok(handlers['/programmer-workflow/migration/prepare'])
+assert.ok(handlers['/programmer-workflow/model-guide'])
+assert.ok(handlers['/model-guide'])
+assert.ok(handlers['/model-guide.css'])
+assert.ok(handlers['/model-guide.js'])
 
 function makeReq(method, url, body) {
   return {
@@ -67,6 +71,24 @@ async function call(pathname, method, url, body) {
   await handlers[pathname](makeReq(method, url, body), res)
   return { status: res.statusCode, data: JSON.parse(res.body) }
 }
+async function callText(pathname, method, url) {
+  const res = makeRes()
+  await handlers[pathname](makeReq(method, url), res)
+  return { status: res.statusCode, text: res.body }
+}
+const guideResponse = await callText('/programmer-workflow/model-guide', 'GET', '/programmer-workflow/model-guide?host=dsh')
+assert.equal(guideResponse.status, 200)
+assert.match(guideResponse.text, /deepseek-official/)
+assert.match(guideResponse.text, /deepseek-flash/)
+assert.match(guideResponse.text, /kimi-code\/k3\.1-pro/)
+const aliasGuideResponse = await callText('/model-guide', 'GET', '/model-guide?host=dsh')
+assert.equal(aliasGuideResponse.status, 200)
+assert.match(aliasGuideResponse.text, /deepseek-account/)
+const guideCss = await callText('/model-guide.css', 'GET', '/model-guide.css')
+assert.equal(guideCss.status, 200)
+const guideJs = await callText('/model-guide.js', 'GET', '/model-guide.js')
+assert.equal(guideJs.status, 200)
+
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify(value, null, 2))
@@ -124,6 +146,8 @@ assert.equal(good.status, 200)
 assert.equal(good.data.config.workflowMode, 'full-authority')
 assert.equal(good.data.config.planFormat, 'html')
 assert.ok(good.data.status.paths.config.includes('kimi'))
+assert.deepEqual(Object.keys(good.data.config.agentOrchestrationRoles).sort(), ['complex', 'lead', 'routine'])
+assert.equal(good.data.config.agentOrchestrationSkills.reviewer, 'programmer-reviewer')
 
 // ------------------------------------------- integer ranges (same as Python)
 const tooManyWorkers = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {

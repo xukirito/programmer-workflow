@@ -24,6 +24,7 @@ import secrets
 import sys
 import urllib.parse
 import webbrowser
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -48,6 +49,9 @@ STATIC_FILES = {
     "/": ("settings.html", "text/html; charset=utf-8"),
     "/settings.css": ("settings.css", "text/css; charset=utf-8"),
     "/settings.js": ("settings.js", "application/javascript; charset=utf-8"),
+    "/model-guide": ("model-guide.html", "text/html; charset=utf-8"),
+    "/model-guide.css": ("model-guide.css", "text/css; charset=utf-8"),
+    "/model-guide.js": ("model-guide.js", "application/javascript; charset=utf-8"),
 }
 GET_ROUTES = frozenset({"/api/config", "/api/status"})
 POST_ROUTES = frozenset({
@@ -56,6 +60,18 @@ POST_ROUTES = frozenset({
     "/api/migration/runtime/prepare",
     "/api/migration/legacy-import",
 })
+
+
+API_VERSION = 2
+
+
+def config_root_fingerprint(host_id: str) -> str:
+    logical = os.path.normcase(os.path.abspath(str(hosts.plugin_root(host_id))))
+    return hashlib.sha256(logical.encode("utf-8")).hexdigest()
+
+
+def endpoint_path(host_id: str) -> Path:
+    return hosts.plugin_root(host_id) / "settings-server.json"
 
 
 class SettingsError(RuntimeError):
@@ -369,6 +385,7 @@ class SettingsServer(ThreadingHTTPServer):
         if not self.workspace.is_dir():
             raise ValueError(f"workspace is not a directory: {self.workspace}")
         self.token = token
+        self.instance_id = secrets.token_urlsafe(12)
         super().__init__(address, handler)
 
     @property
@@ -428,6 +445,9 @@ class SettingsHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/health":
+            self._health()
+            return
         if parsed.path == "/quick":
             self._quick_link(parsed.query)
             return
@@ -508,8 +528,13 @@ class SettingsHandler(BaseHTTPRequestHandler):
         host_id = self._host_from(query, body)
         if body.get("reset") is True:
             cfg = configlib.reset(host_id)
+            if configlib.read(host_id) != cfg:
+                raise SettingsError(500, "恢复默认后的读回校验失败，请检查实际配置文件")
             state = build_state(host_id, self.server.workspace)
-            self._send_json(200, {"ok": True, "host": host_id, "reset": True, "config": cfg, "state": state})
+            self._send_json(200, {
+                "ok": True, "host": host_id, "reset": True, "config": cfg,
+                "configPath": str(configlib.config_path(host_id)), "state": state,
+            })
             return
         payload = {key: value for key, value in body.items() if key in configlib.DEFAULTS}
         try:
@@ -521,8 +546,13 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 "fields": error.errors,
             })
             return
+        if configlib.read(host_id) != cfg:
+            raise SettingsError(500, "保存后的读回校验失败，配置可能写到了其他位置或被另一进程修改")
         state = build_state(host_id, self.server.workspace)
-        self._send_json(200, {"ok": True, "host": host_id, "config": cfg, "state": state})
+        self._send_json(200, {
+            "ok": True, "host": host_id, "config": cfg,
+            "configPath": str(configlib.config_path(host_id)), "state": state,
+        })
 
     def _post_plugin_prepare(self, query: Dict[str, list[str]], body: Dict[str, Any]) -> None:
         host_id = self._host_from(query, body)
@@ -649,6 +679,22 @@ class SettingsHandler(BaseHTTPRequestHandler):
         if 0 < length <= MAX_BODY_BYTES + 1024 * 1024:
             self._discard(length)
 
+    def _health(self) -> None:
+        peer = str(self.client_address[0] if self.client_address else "")
+        if peer not in ("127.0.0.1", "::1"):
+            self._send_json(403, {"ok": False, "error": "health is loopback-only"})
+            return
+        self._send_json(200, {
+            "ok": True,
+            "application": SKILL_NAME,
+            "apiVersion": API_VERSION,
+            "version": configlib.PLUGIN_VERSION,
+            "host": self.server.host_id,
+            "configRootHash": config_root_fingerprint(self.server.host_id),
+            "instanceId": self.server.instance_id,
+            "port": self.server.server_address[1],
+        })
+
     def _quick_link(self, raw_query: str) -> None:
         """Loopback-only redirect that puts the per-server token in the fragment.
 
@@ -714,6 +760,16 @@ def serve(host: str, workspace: Path | str, port: int = 0, open_browser: bool = 
     """Print the URL and serve until interrupted; the host owns the task."""
     common.configure_stdout()
     server = create_server(host, workspace, port=port)
+    common.ensure_dir(endpoint_path(server.host_id).parent)
+    common.atomic_write_json(endpoint_path(server.host_id), {
+        "application": SKILL_NAME,
+        "apiVersion": API_VERSION,
+        "host": server.host_id,
+        "port": server.server_address[1],
+        "configRootHash": config_root_fingerprint(server.host_id),
+        "instanceId": server.instance_id,
+        "pid": os.getpid(),
+    })
     label = hosts.host_spec(server.host_id)["label"]
     url = server.url
     print(f"Programmer Workflow settings · {label}")
@@ -733,4 +789,11 @@ def serve(host: str, workspace: Path | str, port: int = 0, open_browser: bool = 
         pass
     finally:
         server.server_close()
+        path = endpoint_path(server.host_id)
+        current = common.read_json(path, {})
+        if isinstance(current, dict) and current.get("instanceId") == server.instance_id:
+            try:
+                path.unlink()
+            except OSError:
+                pass
     return 0

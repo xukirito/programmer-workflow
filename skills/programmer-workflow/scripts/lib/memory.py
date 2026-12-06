@@ -526,6 +526,101 @@ def workspace_environment_flags(workspace: Path | None = None) -> dict[str, Any]
     return flags
 
 
+def _recall_terms(value: str) -> set[str]:
+    terms: set[str] = set()
+    for match in re.finditer(r"[a-z0-9_./-]{2,}|[\u4e00-\u9fff]{2,}", value.lower()):
+        token = match.group(0)
+        terms.add(token)
+        if re.fullmatch(r"[\u4e00-\u9fff]{4,}", token):
+            terms.update(token[index:index + 2] for index in range(len(token) - 1))
+    return terms
+
+
+def recall_memories(
+    workspace: Path,
+    query: str,
+    files: Iterable[str] = (),
+    *,
+    scope: str = "all",
+    limit: int = 6,
+) -> dict[str, Any]:
+    """Return relevant active entries without a model call or transcript access."""
+    if scope not in ("all", "user", "workspace"):
+        raise ValueError("scope must be all, user or workspace")
+    limit = max(1, min(20, int(limit)))
+    terms = _recall_terms(str(query or ""))
+    paths = {str(item or "").strip().replace("\\", "/").lower() for item in files if str(item or "").strip()}
+    if not terms and not paths:
+        raise ValueError("memory recall requires a query or at least one file")
+    ws = Path(workspace).resolve()
+    cfg = load_plugin_config(ws)
+    stores = []
+    if scope in ("all", "user") and cfg.get("userMemoryEnabled", True):
+        stores.append(MemoryStore("user"))
+    if scope in ("all", "workspace") and cfg.get("workspaceMemoryEnabled", True):
+        stores.append(MemoryStore("workspace", workspace=ws))
+    ranked = []
+    for store in stores:
+        if not store.json_path.exists():
+            continue
+        for entry in store.entries(status="active"):
+            text = str(entry.get("text") or "").lower()
+            detail = str(entry.get("detail") or "").lower()
+            tags = " ".join(str(item) for item in (entry.get("tags") or [])).lower()
+            kind = str(entry.get("kind") or "").lower()
+            evidence_items = [str(item) for item in (entry.get("evidence") or [])]
+            evidence = " ".join(evidence_items).lower()
+            matched = set()
+            score = 0.0
+            for term in terms:
+                weight = 0.0
+                if term in text:
+                    weight += 6.0
+                if term in tags:
+                    weight += 5.0
+                if term in detail:
+                    weight += 3.0
+                if term in kind:
+                    weight += 2.0
+                if term in evidence:
+                    weight += 1.0
+                if weight:
+                    matched.add(term)
+                    score += weight
+            normalized_evidence = [item.replace("\\", "/").lower() for item in evidence_items]
+            for path in paths:
+                basename = path.rsplit("/", 1)[-1]
+                if any(item == path or item.endswith("/" + path) or basename and basename in item.rsplit("/", 1)[-1] for item in normalized_evidence):
+                    matched.add(path)
+                    score += 12.0
+            if score <= 0:
+                continue
+            if "core" in set(entry.get("tags") or []):
+                score += 0.5
+            ranked.append({
+                "scope": store.scope,
+                "id": entry.get("id"),
+                "kind": entry.get("kind"),
+                "text": entry.get("text"),
+                "detail": entry.get("detail") or "",
+                "tags": list(entry.get("tags") or []),
+                "evidence": evidence_items,
+                "score": round(score, 3),
+                "matched": sorted(matched),
+            })
+    ranked.sort(key=lambda item: (-item["score"], item["scope"] != "workspace", str(item["id"])))
+    return {
+        "query": str(query or ""),
+        "files": sorted(paths),
+        "scope": scope,
+        "count": min(len(ranked), limit),
+        "total_matches": len(ranked),
+        "entries": ranked[:limit],
+        "active_only": True,
+        "model_called": False,
+    }
+
+
 def budgeted_memory_entries(
     user_entries: list[dict[str, Any]],
     workspace_entries: list[dict[str, Any]],

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>模型名称对照表 · 程序员工作流</title>
+  <link rel="stylesheet" href="/model-guide.css">
+  <script src="/model-guide.js" defer></script>
+</head>
+<body>
+  <main class="mg-shell">
+    <header class="mg-header">
+      <div>
+        <p class="mg-eyebrow">Programmer Workflow</p>
+        <h1>模型名称对照表</h1>
+        <p class="mg-subtitle">按当前宿主查看应该填写的路由名称，不把界面展示名误当成模型 alias。</p>
+      </div>
+      <button type="button" class="mg-back" data-back>返回设置</button>
+    </header>
+
+    <nav class="mg-tabs" aria-label="切换宿主对照表">
+      <a href="?host=kimi" data-host-link="kimi">Kimi Code</a>
+      <a href="?host=dsh" data-host-link="dsh">DeepSeek Harness</a>
+    </nav>
+
+    <section data-guide="kimi">
+      <h2>Kimi Code：官方名称 → 模型 alias</h2>
+      <p>设置页的 <code>model</code> 只接受 <code>[secondary_model]</code> 池中引用 <code>[models]</code> 的 alias。官方 API Model ID 来自 Kimi 模型配置；下表 alias 是插件配置示例，实际仍以你本机 <code>config.toml</code> 的 <code>[models]</code> 键名为准。</p>
+      <div class="mg-table-wrap">
+        <table>
+          <thead><tr><th>官方/界面名称</th><th>官方 API Model ID</th><th>Kimi Code alias 示例</th><th>建议用途</th></tr></thead>
+          <tbody>
+            <tr><td>K3.1 Pro</td><td><code>k3.1-pro</code></td><td><code>kimi-code/k3.1-pro</code></td><td>complex、架构与最终评审</td></tr>
+            <tr><td>K3.1 Pro Highspeed</td><td><code>k3.1-pro-highspeed</code></td><td><code>kimi-code/k3.1-pro-highspeed</code></td><td>高响应速度的复杂任务，额度消耗更高</td></tr>
+            <tr><td>K3</td><td><code>k3</code></td><td><code>kimi-code/k3</code></td><td>复杂实现、分析和多轮任务</td></tr>
+            <tr><td>K3（256K 上下文版）</td><td><code>k3-256k</code></td><td><code>kimi-code/k3-256k</code>（若 <code>[models]</code> 中存在）</td><td>上下文较小的复杂任务</td></tr>
+            <tr><td>K2.8 Preview</td><td><code>kimi-for-coding</code></td><td><code>kimi-code/kimi-for-coding</code></td><td>routine、日常功能开发</td></tr>
+            <tr><td>K2.7 Code Highspeed</td><td><code>kimi-for-coding-highspeed</code></td><td><code>kimi-code/kimi-for-coding-highspeed</code></td><td>routine、低延迟小修改；仅 Thinking ON</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <article class="mg-note">
+        <h3>不能直接照填的名称</h3>
+        <p><code>kimi k3.1pro</code>、<code>kimi k2.8 preview</code> 这类展示文本不是稳定的 alias。应改成对应 <code>[models]</code> 键名，并加入子 Agent 池。另一个 <code>kimi-k3.1-pro</code> 写法未出现在当前 Kimi Code 官方模型表中，本页不采用。</p>
+      </article>
+      <h3>池配置示例</h3>
+      <pre><code>[secondary_model]
+default_model = "kimi-code/k3.1-pro"
+
+[secondary_model.models]
+"kimi-code/k3.1-pro" = "复杂任务、架构和最终评审"
+"kimi-code/kimi-for-coding-highspeed" = "普通、低延迟任务"</code></pre>
+      <p><a href="https://www.kimi.com/code/docs/en/kimi-code/models.html" target="_blank" rel="noreferrer">查看 Kimi Code 官方模型 ID 表 ↗</a>　<a href="https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/config-files.html#secondary_model" target="_blank" rel="noreferrer">查看 secondary_model 文档 ↗</a></p>
+    </section>
+
+    <section data-guide="dsh" hidden>
+      <h2>DeepSeek Harness：provider + model + effort</h2>
+      <p>DSH 需要成对填写 provider 和 model。以下仅作格式示例，最终必须使用当前 <code>list_subagent_models</code> / 后端允许列表中的值。</p>
+      <div class="mg-table-wrap">
+        <table>
+          <thead><tr><th>路由场景</th><th>provider 示例</th><th>model 示例</th><th>填写说明</th></tr></thead>
+          <tbody>
+            <tr><td>DeepSeek 官方 API</td><td><code>deepseek-official</code></td><td><code>deepseek-flash</code></td><td>routine/complex 均可，effort 按任务选择</td></tr>
+            <tr><td>DSH 登录账号路由</td><td><code>deepseek-account</code></td><td><code>deepseek-flash</code></td><td>仅在允许列表包含该路由时使用</td></tr>
+            <tr><td>leader</td><td>通常留空</td><td>通常留空</td><td>使用当前主会话模型，不自动切换</td></tr>
+            <tr><td>routine</td><td>与 model 成对填写</td><td>以允许列表为准</td><td>清晰低耦合任务，可选较低成本/延迟</td></tr>
+            <tr><td>complex / 最终评审</td><td>与 model 成对填写</td><td>以允许列表为准</td><td>选择更强的推理模型和 effort</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <article class="mg-note">
+        <h3>effort 示例</h3>
+        <p><code>low</code> / <code>medium</code> / <code>high</code> 仅是常见格式，具体可用值由当前模型和后端决定；留空表示继承。不要填写未在允许列表中的 provider 或 model。</p>
+      </article>
+      <article class="mg-note">
+        <h3>官方 model ID 对照</h3>
+        <p><code>deepseek-official</code> 和 <code>deepseek-account</code> 都可对应官方 <code>deepseek-flash</code>（DeepSeek-V4.1 Flash）。具体能否选择取决于当前后端和登录方式。</p>
+      </article>
+      <p><a href="https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md" target="_blank" rel="noreferrer">查看 DSH 官方 Provider 说明 ↗</a>　<a href="https://api-docs.deepseek.com/api/list-models/" target="_blank" rel="noreferrer">查看 DeepSeek 官方模型列表 ↗</a></p>
+      <h3>填写示例</h3>
+      <pre><code>routine.provider = "deepseek-official"
+routine.model    = "deepseek-flash"
+routine.effort   = "medium"
+
+complex.provider = "deepseek-official"
+complex.model    = "deepseek-flash"
+complex.effort   = "high"</code></pre>
+    </section>
+  </main>
+</body>
+</html>

@@ -19,7 +19,7 @@ from typing import Any, Dict, Iterable
 from . import common, hosts
 
 SCHEMA_VERSION = common.SCHEMA_VERSION
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = "0.2.1"
 
 # common.DEFAULT_CONFIG is the shared base; the settings page adds the fields
 # the DSH Host plugin already writes so both surfaces keep the same document.
@@ -191,6 +191,9 @@ def normalize_config(source: Any) -> Dict[str, Any]:
     mode = str(raw.get("agentOrchestrationMode") or "").strip().lower()
     config["agentOrchestrationMode"] = mode if mode in common.ORCHESTRATION_MODES else "adaptive"
     config["agentOrchestrationRoles"] = common.normalize_orchestration_roles(raw.get("agentOrchestrationRoles"))
+    config["agentOrchestrationSkills"] = common.normalize_specialization_skills(
+        raw.get("agentOrchestrationSkills"), raw.get("agentOrchestrationRoles"),
+    )
     config["promptCoachMode"] = "advise"
     language = str(raw.get("language") or "").strip() or str(DEFAULTS["language"])
     config["language"] = _CONTROL.sub("", language)[:LANGUAGE_MAX] or str(DEFAULTS["language"])
@@ -252,14 +255,25 @@ def validate_config(config: Any, host: str | None = None) -> Dict[str, str]:
             if not isinstance(route, dict):
                 errors[f"agentOrchestrationRoles.{name}"] = "必须是对象"
                 continue
-            if set(route) - {"provider", "model", "effort", "skill"}:
+            if set(route) - set(common.ROUTE_FIELDS):
                 errors[f"agentOrchestrationRoles.{name}"] = "包含未知字段"
-            for field in ("provider", "model", "effort", "skill"):
+            for field in common.ROUTE_FIELDS:
                 value = route.get(field, "")
                 if not isinstance(value, str) or len(value) > 200 or _CONTROL.search(value):
                     errors[f"agentOrchestrationRoles.{name}.{field}"] = "必须是不超过 200 字符且不含控制字符的字符串"
         if not unknown:
             errors.update(common.lead_route_errors(host, roles))
+    skills = config.get("agentOrchestrationSkills")
+    if not isinstance(skills, dict):
+        errors["agentOrchestrationSkills"] = "必须是专家 Skill 映射对象"
+    else:
+        unknown_skills = set(skills) - set(common.ORCHESTRATION_SPECIALIZATIONS)
+        if unknown_skills:
+            errors["agentOrchestrationSkills"] = "未知专业：" + ", ".join(sorted(unknown_skills))
+        for name in common.ORCHESTRATION_SPECIALIZATIONS:
+            value = skills.get(name)
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or _CONTROL.search(value):
+                errors[f"agentOrchestrationSkills.{name}"] = "必须是非空、不超过 200 字符且不含控制字符的字符串"
     language = config.get("language")
     if not isinstance(language, str) or not language.strip():
         errors["language"] = "必须是非空字符串"
@@ -283,6 +297,7 @@ def _normalize_valid(config: Dict[str, Any]) -> Dict[str, Any]:
         result[key] = normalize_relative(str(result[key]))
     result["language"] = str(result["language"]).strip()
     result["agentOrchestrationRoles"] = common.normalize_orchestration_roles(result.get("agentOrchestrationRoles"))
+    result["agentOrchestrationSkills"] = common.normalize_specialization_skills(result.get("agentOrchestrationSkills"))
     for key in TARGET_FIELDS + OPTIONAL_ROOT_FIELDS:
         result[key] = normalize_target(result.get(key))
     return result
@@ -317,16 +332,20 @@ def _merge_with(payload: Dict[str, Any], old: Dict[str, Any]) -> Dict[str, Any]:
         if key in payload:
             merged[key] = payload[key]
     if "agentOrchestrationRoles" in payload or "agentOrchestrationRoles" in old:
-        role_source = common.default_orchestration_roles()
+        role_source: Dict[str, Any] = {}
         for source in (old.get("agentOrchestrationRoles"), payload.get("agentOrchestrationRoles")):
-            if not isinstance(source, dict):
-                continue
-            for name, route in source.items():
-                if name in common.ORCHESTRATION_ROLE_NAMES and isinstance(route, dict):
-                    role_source[name].update(route)
-                elif name not in common.ORCHESTRATION_ROLE_NAMES:
-                    role_source[name] = route
-        merged["agentOrchestrationRoles"] = role_source
+            if isinstance(source, dict):
+                role_source.update(source)
+        merged["agentOrchestrationRoles"] = common.normalize_orchestration_roles(role_source)
+        skill_source: Dict[str, Any] = {}
+        for source in (old.get("agentOrchestrationSkills"), payload.get("agentOrchestrationSkills")):
+            if isinstance(source, dict):
+                skill_source.update(source)
+        merged["agentOrchestrationSkills"] = common.normalize_specialization_skills(skill_source, role_source)
+    if "agentOrchestrationSkills" in payload:
+        merged["agentOrchestrationSkills"] = common.normalize_specialization_skills(
+            payload.get("agentOrchestrationSkills"), old.get("agentOrchestrationRoles"),
+        )
     return merged
 
 
@@ -339,6 +358,12 @@ def save(host: str, payload: Any) -> Dict[str, Any]:
     host_id = hosts.resolve_host(host)
     if not isinstance(payload, dict):
         raise ConfigValidationError({"config": "配置必须是 JSON 对象"})
+    raw_roles = payload.get("agentOrchestrationRoles")
+    if isinstance(raw_roles, dict):
+        allowed_roles = set(common.ORCHESTRATION_ROLE_NAMES) | {"code", "docs", "reviewer", "escalation"}
+        unknown_roles = set(raw_roles) - allowed_roles
+        if unknown_roles:
+            raise ConfigValidationError({"agentOrchestrationRoles": "未知角色：" + ", ".join(sorted(unknown_roles))})
     path = config_path(host_id)
     common.ensure_dir(path.parent)
     with common.locked(lock_path(host_id)):
