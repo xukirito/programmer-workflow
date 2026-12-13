@@ -24,13 +24,18 @@ def main() -> int:
         os.environ["PROGRAMMER_WORKFLOW_HOST"] = "kimi"
         from lib.common import load_plugin_config
         from lib.prompt_coach import additional_context, inspect_prompt
+        from lib.memory_nudge import additional_context as memory_context, inspect_memory_prompt
 
         workspace = Path(str(payload.get("cwd") or Path.cwd())).resolve()
         config = load_plugin_config(workspace)
-        if not config.get("promptCoachEnabled", False):
-            return 0
-        result = inspect_prompt(payload.get("prompt") or "", int(config["promptCoachCharThreshold"]))
-        context = additional_context(result)
+        prompt = payload.get("prompt") or ""
+        contexts = []
+        if config.get("memoryNudgeEnabled", True):
+            contexts.append(memory_context(inspect_memory_prompt(prompt)))
+        if config.get("promptCoachEnabled", False):
+            result = inspect_prompt(prompt, int(config["promptCoachCharThreshold"]))
+            contexts.append(additional_context(result))
+        context = "\n\n".join(item for item in contexts if item)
         if context:
             sys.stdout.write(context + "\n")
         return 0

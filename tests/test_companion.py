@@ -255,9 +255,9 @@ class ConfigTests(TempCase):
         }), encoding="utf-8")
         cfg = load_plugin_config(self.ws)
         self.assertEqual(cfg["workspaceDataDir"], ".programmer-workflow")
-        self.assertEqual(cfg["debugLogDir"], "debug-logs")
+        self.assertEqual(cfg["debugLogDir"], ".programmer-workflow/logs")
         self.assertEqual(cfg["docsDir"], "docs/ok")
-        self.assertEqual(cfg["prototypeFile"], "Prototype.html")
+        self.assertEqual(cfg["prototypeFile"], ".programmer-workflow/prototypes/Prototype.html")
         self.assertTrue(str(workspace_state(self.ws)).startswith(str(self.ws)))
 
 

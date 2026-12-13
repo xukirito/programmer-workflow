@@ -43,4 +43,4 @@ companion.py context affected --host <dsh|kimi> --workspace . <changed-files...>
 4. 可记录一条已完成任务的短交接；临时工单仍留在 run state，不进入全局记忆。
 5. 写入失败必须保留旧 manifest/专题可用；新会话通过哈希识别过期内容。
 
-交互式 Architecture/Features 属于 `programmer-docs-editor`，不在这里重复其生成规则。
+交互式 Architecture/Features 属于 `programmer-code-editor` 的工程文档职责，不在这里重复其生成规则；`programmer-docs-editor` 只处理 Office 文档。

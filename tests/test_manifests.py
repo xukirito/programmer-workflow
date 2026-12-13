@@ -75,8 +75,31 @@ class ManifestTests(unittest.TestCase):
             self.assertLessEqual(len(meta["description"]), 500)
         self.assertTrue((ROOT / "skills" / "programmer-leader" / "references" / "orchestration.md").is_file())
         self.assertTrue((ROOT / "skills" / "programmer-code-editor" / "references" / "debugging.md").is_file())
-        self.assertTrue((ROOT / "skills" / "programmer-docs-editor" / "references" / "docs.md").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-code-editor" / "references" / "docs.md").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-code-editor" / "references" / "maintainability.md").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-workflow" / "workspace-layout.json").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-workflow" / "scripts" / "lib" / "office.py").is_file())
+        for kind in ("docx", "xlsx", "pptx"):
+            self.assertTrue((ROOT / "skills" / "programmer-docs-editor" / "formats" / kind / "SKILL.md").is_file())
+            self.assertTrue((ROOT / "skills" / "programmer-docs-editor" / "formats" / kind / "LICENSE.txt").is_file())
+        self.assertTrue((ROOT / "skills" / "programmer-docs-editor" / "NOTICE.md").is_file())
         self.assertTrue((ROOT / "skills" / "programmer-prototype-designer" / "references" / "prototype.md").is_file())
+
+    def test_all_skill_descriptions_and_office_bodies_are_chinese_first(self) -> None:
+        for path in (ROOT / "skills").rglob("SKILL.md"):
+            meta = read_frontmatter(path)
+            self.assertRegex(meta["description"], r"[\u4e00-\u9fff]", f"Skill description must be Chinese-first: {path}")
+        expected = {
+            "docx": ("# DOCX 创建、编辑与分析", "## 编辑已有文档", "merge_runs.py"),
+            "xlsx": ("# XLSX 创建、编辑与分析", "## 重算（文件含公式时必须执行）", "data_only=True"),
+            "pptx": ("# PPTX 创建、编辑与分析", "### 视觉 QA（必须）", "pptxgenjs"),
+        }
+        for kind, markers in expected.items():
+            text = (ROOT / "skills" / "programmer-docs-editor" / "formats" / kind / "SKILL.md").read_text(encoding="utf-8")
+            self.assertGreaterEqual(len(re.findall(r"[\u4e00-\u9fff]", text)), 1000, f"Office Skill body must be Chinese: {kind}")
+            for marker in markers:
+                self.assertIn(marker, text)
+            self.assertNotIn('description: "Use this skill', text)
 
     def test_general_protocol_has_unique_ownership_and_no_question_cap(self) -> None:
         general = (SKILL / "SKILL.md").read_text(encoding="utf-8")
@@ -90,9 +113,14 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("## 1.6 Adaptive", general)
         code = (ROOT / "skills" / "programmer-code-editor" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("调试是代码实现闭环的一部分", code)
-        self.assertIn("确定性单线路借鉴函数式思维", code)
-        self.assertIn("底层资源保持直接清晰", code)
-        self.assertIn("可维护性优先于个人风格", code)
+        self.assertIn("工程文档与按需设计参考", code)
+        self.assertNotIn("## 可维护性编程习惯", code)
+        maintainability = (ROOT / "skills" / "programmer-code-editor" / "references" / "maintainability.md").read_text(encoding="utf-8")
+        self.assertIn("底层资源保持清晰", maintainability)
+        self.assertIn("可维护性优先于个人风格", maintainability)
+        office = (ROOT / "skills" / "programmer-docs-editor" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Office 文档编辑专家", office)
+        self.assertIn("Architecture/Features", office)
         for name in ("leader.md", "executor.md", "complex-executor.md"):
             self.assertTrue((ROOT / "agents" / name).is_file())
         for name in ("code-worker.md", "docs-worker.md", "reviewer.md"):
@@ -229,6 +257,34 @@ class ManifestTests(unittest.TestCase):
         self.assertLess(set_index, check_index, "SRC must be assigned before the existence check")
         self.assertIn("rollback-dsh-log.txt", text)
 
+    def test_apache_license_community_feedback_and_ai_disclosure(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("Apache License", license_text)
+        self.assertIn("Version 2.0", license_text)
+        self.assertNotIn("MIT License", license_text)
+        for path in (ROOT / "package.json", ROOT / "kimi.plugin.json", ROOT / ".claude-plugin" / "plugin.json"):
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["license"], "Apache-2.0")
+        package_files = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["files"]
+        self.assertIn("NOTICE", package_files)
+        self.assertIn("AI-DISCLAIMER.md", package_files)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for marker in ("使用场景征集", "所有分享均为自愿", "Apache-2.0", "商用", "AI 辅助与使用免责声明"):
+            self.assertIn(marker, readme)
+        english = (ROOT / "README.en.md").read_text(encoding="utf-8")
+        for marker in ("Usage scenario invitation", "entirely voluntary", "commercial use", "AI assistance"):
+            self.assertIn(marker, english)
+        template = (ROOT / ".github" / "ISSUE_TEMPLATE" / "usage-scenario.md").read_text(encoding="utf-8")
+        for marker in ("行业 / 领域", "使用的主要功能", "一个具体的使用例子", "你觉得可以改进的地方", "可跳过任何字段"):
+            self.assertIn(marker, template)
+        cases = (ROOT / "docs" / "Community-Cases.md").read_text(encoding="utf-8")
+        self.assertIn("只有征得明确同意后才添加", cases)
+        self.assertIn("不构成本项目或维护者对其组织、产品的背书", cases)
+        disclosure = (ROOT / "AI-DISCLAIMER.md").read_text(encoding="utf-8")
+        self.assertIn("AI 辅助", disclosure)
+        self.assertIn("不缩减使用者在 Apache-2.0 下享有的权利", disclosure)
+        self.assertIn("English", disclosure)
+        self.assertTrue((ROOT / "NOTICE").is_file())
+
     def test_dsh_root_package(self) -> None:
         pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
         self.assertEqual(pkg["name"], "dsh-plugin-programmer-workflow")
@@ -300,8 +356,11 @@ class ManifestTests(unittest.TestCase):
             self.assertIn("最终语义评审也使用该路由", text)
             self.assertIn("roleFieldPlaceholder", text)
         guide = (SKILL / "templates" / "model-guide.html").read_text(encoding="utf-8")
-        for alias in ("kimi-code/k3", "kimi-code/k3.1-pro", "kimi-code/k3.1-pro-highspeed", "kimi-code/k3-256k", "kimi-code/kimi-for-coding", "kimi-code/kimi-for-coding-highspeed"):
+        for alias in ("kimi-code/k3.1-pro", "kimi-code/k3.1-pro-highspeed", "kimi-code/kimi-for-coding", "kimi-code/kimi-for-coding-highspeed"):
             self.assertIn(alias, guide)
+        self.assertNotIn("<code>kimi-code/k3</code>", guide)
+        self.assertNotIn("kimi-code/k3-256k", guide)
+        self.assertIn("2026-12-18", guide)
         self.assertIn("deepseek-official", guide)
         self.assertIn("deepseek-account", guide)
         self.assertIn("不是稳定的 alias", guide)
@@ -325,7 +384,9 @@ class ManifestTests(unittest.TestCase):
             self.assertIn("complex", text)
         self.assertIn("不创建独立 Router", skill)
         self.assertIn("off", reference)
-        self.assertIn("不创建工单", reference)
+        self.assertIn("不创建完整 run", reference)
+        self.assertIn("single_delegate", reference)
+        self.assertIn("requested_route_unconfigured", reference)
         self.assertIn("不得替用户改配置", reference)
         common_py = (SKILL / "scripts" / "lib" / "common.py").read_text(encoding="utf-8")
         self.assertIn('"agentOrchestrationMode": "adaptive"', common_py)

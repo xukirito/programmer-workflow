@@ -3,13 +3,16 @@
     "project": {
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
-      "summary": "Programmer Workflow 是一个可安装到多种编码 Agent 的便携式 Skill/Plugin。它把容易在长对话中丢失的工作流沉淀成可执行协议：按宿主隔离的用户/工作区记忆、workflowMode（plan/full-authority）审核、卡壳后的行业做法升级、带日志的调试闭环，以及可交互的工程文档与设计原型。\n核心不是替代 Agent，而是给 Agent 一套可检查、可回滚、可评审的外部状态：记忆有 proposed/active 审批门，Plan 模式命令需要用户批准而 Full authority 普通运行不逐条批准，文档与原型都是单文件离线 HTML，评审意见可导出为 JSON 回到对话。\n整个包只依赖 Python 标准库与浏览器，不引入 MCP、数据库或云端服务；DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 各自使用独立数据根，DSH 另有原生 Host/Client 设置页与两阶段迁移。\nKimi Code 通过 /programmer-workflow:settings 启动本地 Python 设置页，使用受控的 127.0.0.1 服务读写该宿主独立的 config.json。\n宿主隔离是硬约束：非 DSH 宿主不发现、不导入 DSH 记忆，手工 --source 指向 DSH 路径也会被拒绝；旧 shared 根 ~/.workflow-companion 仅支持一次性显式导入。Lead 始终使用宿主当前主模型，lead 路由只是偏好与比较，不自动派发或切换主模型。",
-      "version": "0.2.1",
+      "summary": "Programmer Workflow 是一个可安装到多种编码 Agent 的便携式 Skill/Plugin。它把容易在长对话中丢失的工作流沉淀成可执行协议：按宿主隔离的用户/工作区记忆、workflowMode（plan/full-authority）审核、卡壳后的行业做法升级、带日志的调试闭环，以及可交互的工程文档与设计原型。\n核心不是替代 Agent，而是给 Agent 一套可检查、可回滚、可评审的外部状态：记忆有 proposed/active 审批门，Plan 模式命令需要用户批准而 Full authority 普通运行不逐条批准，文档与原型都是单文件离线 HTML，评审意见可导出为 JSON 回到对话。\n核心工作流只依赖 Python 标准库与浏览器；Office 本地后端使用隔离、显式批准的可选依赖，prepare 永远 dry-run。DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 各自使用独立数据根，DSH 另有原生 Host/Client 设置页与两阶段迁移。\nKimi Code 通过 /programmer-workflow:settings 启动本地 Python 设置页，使用受控的 127.0.0.1 服务读写该宿主独立的 config.json。\n宿主隔离是硬约束：非 DSH 宿主不发现、不导入 DSH 记忆，手工 --source 指向 DSH 路径也会被拒绝；旧 shared 根 ~/.workflow-companion 仅支持一次性显式导入。Lead 始终使用宿主当前主模型，保存的 lead 路由不参与运行决策；未配置的子 Agent 路由透明回退当前会话，不读取 default_model 猜测。",
+      "version": "0.2.2",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
       "scope": [
         ".claude-plugin",
+        ".github",
+        "AI-DISCLAIMER.md",
+        "NOTICE",
         "agents",
         "commands",
         "docs",
@@ -250,11 +253,13 @@
       },
       {
         "id": "orchestration",
-        "name": "自适应专家编排与同文件锁",
+        "name": "可解释执行路径、专家编排与同文件锁",
         "layer": "core",
         "path": "skills/programmer-workflow/scripts/lib/orchestration.py",
-        "role": "验证 lead/routine/complex 三类执行工单，按 code/docs/prototype/reviewer 动态选择专家 Skill，派生同文件串行依赖并管理机械证据。",
+        "role": "验证 direct/single_delegate/run 分诊、透明模型回退和 lead/routine/complex 工单，按 code/docs/prototype/reviewer 动态选择专家 Skill。",
         "responsibilities": [
+          "direct 保持当前 Agent，single_delegate 只派一个有界子 Agent，run 需要至少两个可分离工单。",
+          "记录 requested/effective model、route_source 和 fallback_reason；未配置路由回退当前会话，不读取 default_model 猜测。",
           "相同写文件按工单顺序排队，后一工单只有在前一工单 completed 后才能取锁。",
           "多文件按规范路径一次性加锁，失败回滚；base/final SHA-256 防止旧快照覆盖。",
           "记录局部检查、结果与一次语义评审；失败传播阻塞，可 abandon/reopen，返工达到上限后停止。",
@@ -263,8 +268,8 @@
           "locks --clear 只清理指定 run 自己的 owner 锁和 locks.active 记录，不改 run/票状态；active 工单必须先 recover 或 abandon。",
           "reopen 由独立的 rework_count 限流；review_round 只作审计计数，不复位、不当返工预算。",
           "abandon 对空目标集合是 no-op，并拒绝 delivered/ready_for_review；票级 abandon 只清理 owner 匹配的锁。",
-          "默认 adaptive（设置开关默认开启）：简单任务单 Agent；off 时对复杂/可分离需求只提示可开启并说明成本/收益，不静默开启、不改 config；always 让复杂任务始终编排。",
-          "旧 lead/code/docs/reviewer/escalation 配置确定性迁移为 lead/routine/complex；专家 Skill 独立映射，评审固定由 complex 执行。"
+          "默认 adaptive：简单任务 direct，单条分析可 single_delegate，至少两个可分离工单才 run；off 不创建完整 run，always 对可分离复杂任务编排。",
+          "旧五角色配置确定性迁移为 lead/routine/complex；保存的 lead 路由被忽略，专家 Skill 独立映射，评审固定由 complex 执行。"
         ],
         "key_files": [
           { "path": "skills/programmer-workflow/scripts/lib/orchestration.py", "purpose": "工单、队列、锁与评审状态" },
@@ -280,16 +285,18 @@
         "name": "Leader 与执行专家能力层",
         "layer": "interface",
         "path": "skills",
-        "role": "Leader 与代码、文档、原型、评审专家平级管理，Agent 通过工单加载专家 Skill；插件功能不进入角色准则。",
+        "role": "Leader 与代码/工程文档、Office 文档、原型、评审专家平级管理，Agent 通过工单加载专家 Skill；插件功能不进入角色准则。",
         "responsibilities": [
-          "Leader 独占需求、分派、执行级别选择、集成和最终交付。",
-          "代码专家包含工程理解、日志插桩、分诊、修复验证和回退。",
+          "Leader 独占需求、执行路径与执行级别选择、分派、集成和最终交付。",
+          "代码专家包含源码、Markdown、Architecture/Features、日志分诊、修复验证和回退。",
+          "docs 专家处理 Word/Excel/PowerPoint，优先宿主后端，并提供移植的 Anthropic 本地后端和同一 A 文件迭代。",
+          "通用可维护性参考只在显式重构/设计需求加载；核心最小修改、契约和回归规则始终生效。",
           "评审只读；执行专家不重新解释需求、不向用户提问、不扩大范围。"
         ],
         "key_files": [
           { "path": "skills/programmer-leader/SKILL.md", "purpose": "Leader 专家" },
-          { "path": "skills/programmer-code-editor/SKILL.md", "purpose": "代码与调试专家" },
-          { "path": "skills/programmer-docs-editor/SKILL.md", "purpose": "文档专家" },
+          { "path": "skills/programmer-code-editor/SKILL.md", "purpose": "源码、工程文档与调试专家" },
+          { "path": "skills/programmer-docs-editor/SKILL.md", "purpose": "Office 文档专家" },
           { "path": "skills/programmer-prototype-designer/SKILL.md", "purpose": "原型专家" },
           { "path": "skills/programmer-reviewer/SKILL.md", "purpose": "只读语义评审" },
           { "path": "agents/leader.md", "purpose": "Leader 绑定" },
@@ -322,13 +329,59 @@
         "confidence": "high"
       },
       {
+        "id": "office-documents",
+        "name": "Office 文档后端与同一 A 文件状态机",
+        "layer": "core",
+        "path": "skills/programmer-workflow/scripts/lib/office.py",
+        "role": "优先宿主 Office 能力，使用移植的 Anthropic DOCX/XLSX/PPTX 后端，以隐藏工作副本和哈希门保护同一输出 A。",
+        "responsibilities": [
+          "office doctor 检查可选 Python/Node 包与 Pandoc/LibreOffice/Poppler，prepare 永远 dry-run，不自动联网或安装。",
+          "首次从原文件生成 A，后续默认读取最新 A 并在 work 修改，finish 原子更新同一路径；显式 new_version 才切换输出。",
+          "操作期间 A 哈希漂移、OOXML 损坏或 VBA 部件消失时拒绝覆盖；abort 保留 rejected work 供合并。",
+          "内容、结构、视觉和公式验证分级记录；本机缺少渲染/重算工具时明确 not_run。"
+        ],
+        "key_files": [
+          { "path": "skills/programmer-docs-editor/SKILL.md", "purpose": "后端与 A 文件协议" },
+          { "path": "skills/programmer-docs-editor/formats", "purpose": "Anthropic 三种格式 Skills" },
+          { "path": "skills/programmer-docs-editor/NOTICE.md", "purpose": "Apache-2.0 来源与修改说明" },
+          { "path": "skills/programmer-workflow/scripts/lib/office.py", "purpose": "依赖诊断、包检查与原子修订" }
+        ],
+        "depends_on": ["cli"],
+        "used_by": ["skill-protocol"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/office.py", "skills/programmer-docs-editor/SKILL.md", "tests/test_office.py"],
+        "confidence": "medium"
+      },
+      {
+        "id": "workspace-maintenance",
+        "name": "工作区产物整理与结构化反馈",
+        "layer": "core",
+        "path": "skills/programmer-workflow/scripts/lib/workspace.py",
+        "role": "以 Source/Runtime/Install 边界管理生成物，dry-run 优先、哈希回滚，并提供默认关闭的脱敏反馈。",
+        "responsibilities": [
+          "只识别带插件标记的旧计划、原型和日志，未知用户文件、活动 run 和记忆不移动。",
+          "tidy 默认 dry-run；apply 记录源/目标与哈希，rollback 拒绝覆盖整理后已变化文件。",
+          "boot 默认每 7 天仅在发现候选、孤儿锁或过期缓存时提醒，不自动删除。",
+          "feedback 只保存执行路径、路由和检查计数；无 token usage 时为 unknown，不保存 prompt 或完整路径。"
+        ],
+        "key_files": [
+          { "path": "skills/programmer-workflow/workspace-layout.json", "purpose": "机器可读布局" },
+          { "path": "skills/programmer-workflow/scripts/lib/workspace.py", "purpose": "审计、整理与回滚" },
+          { "path": "skills/programmer-workflow/scripts/lib/feedback.py", "purpose": "opt-in 结构化反馈" }
+        ],
+        "depends_on": ["cli"],
+        "used_by": ["skill-protocol"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/workspace.py", "skills/programmer-workflow/scripts/lib/feedback.py", "tests/test_workspace.py"],
+        "confidence": "high"
+      },
+      {
         "id": "prompt-coach",
-        "name": "本地长输入话术提示",
+        "name": "本地高置信度话术提示",
         "layer": "interface",
         "path": "skills/programmer-workflow/scripts/lib/prompt_coach.py",
-        "role": "可选的确定性提示要素检查，不额外调用模型、不保存原文，由用户自行修改或按原文继续。",
+        "role": "可选的确定性结构与歧义检查，不额外调用模型、不保存原文；非阻塞建议继续任务。",
         "responsibilities": [
-          "结构完整的长输入不打扰，代码/日志、斜杠命令和绕过输入跳过。",
+          "结构完整的多需求长文不打扰，代码/日志、斜杠命令和绕过输入跳过。",
+          "只有目标或高风险边界不清才 blocking；其余建议不暂停，手动模式支持任意长度。",
           "Kimi 使用 UserPromptSubmit；DSH 使用 agent/pre-step，异常 fail-open。"
         ],
         "key_files": [
@@ -638,7 +691,7 @@
         "responsibilities": [
           "校验 plan spec 的步骤、风险、验证与回滚。",
           "生成 Markdown 或交互式 HTML；HTML 支持步骤勾选、命令复制和批准短语。",
-          "默认输出到工作区根目录 plan.md/plan.html，可由设置 planFormat 选择。",
+          "默认输出到 .programmer-workflow/plans/plan.md 或 plan.html，可由设置 planFormat 选择。",
           "明确区分 Plan 模式与 Full authority，不把审核文件当成执行令牌。"
         ],
         "key_files": [
@@ -744,7 +797,9 @@
           "Claude：提供 .claude-plugin/plugin.json，自动发现 skills 与 commands。",
           "CodeBuddy：项目级 .codebuddy/skills + CODEBUDDY.md 自举。",
           "命令文件把用户参数转成明确的协议触发。",
-          "DSH/Cursor/Codex 通过 .agents/skills 或各自 skills 目录安装。"
+          "DSH/Cursor/Codex 通过 .agents/skills 或各自 skills 目录安装。",
+          "根项目使用 Apache-2.0，发布包携带 LICENSE、NOTICE 和中英文 AI 辅助免责声明。",
+          "使用场景分享完全自愿；社区案例需明确公开授权。"
         ],
         "key_files": [
           {
@@ -1354,7 +1409,7 @@
           }
         ],
         "artifacts": [
-          "debug-logs/*/combined.log",
+          ".programmer-workflow/logs/*/combined.log",
           "TRIAGE.md",
           "TRIAGE.json"
         ],
@@ -1453,7 +1508,7 @@
           {
             "actor": "User",
             "action": "切换与标注",
-            "target": "Prototype.html",
+            "target": ".programmer-workflow/prototypes/Prototype.html",
             "detail": "方向/视口切换，画布点选留言，底部评审。",
             "evidence": "prototype.js"
           },
@@ -1466,7 +1521,7 @@
           }
         ],
         "artifacts": [
-          "Prototype.html",
+          ".programmer-workflow/prototypes/Prototype.html",
           "design.json",
           "review JSON"
         ],
@@ -2549,7 +2604,7 @@
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
       "summary": "把用户的 8 条工作流需求落成可安装的 Skill/Plugin：记忆审批、卡壳升级、调试闭环、工程文档、设计原型与统一询问协议。",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
@@ -2600,19 +2655,54 @@
     "features": [
       {
         "id": "f-adaptive-experts",
-        "name": "自适应程序与文档专家编排",
+        "name": "可解释执行路径与动态专家编排",
         "domain": "workflow",
         "status": "implemented",
         "priority": "P0",
-        "summary": "Agent 只有 lead/routine/complex 三类；Leader 汇总需求与交付，普通/复杂执行可并行，按工单加载代码、文档、原型或评审 Skill。旧五角色配置确定性迁移，同文件仍按队列、锁和哈希串行；简单任务直接处理。",
-        "user_value": "减少重复验证和全对话传递，同时保留专业执行与最终质量门。",
-        "entry_points": ["agentOrchestrationMode", "companion.py orchestration init"],
-        "user_flow": ["Lead 澄清并计划", "用户批准", "专家按工单执行", "Lead 集成检查", "Reviewer 一次语义评审"],
+        "summary": "direct 保持当前 Agent，single_delegate 只派一个有界子 Agent，run 用于至少两个可分离工单。Lead 跟随当前会话，未配置路由透明回退；完整 run 保留同文件锁和一次最终评审。",
+        "user_value": "单条复杂分析不必承担多 Agent 成本，同时保留可审计路由和复杂交付质量门。",
+        "entry_points": ["agentOrchestrationMode", "companion.py orchestration triage/init"],
+        "user_flow": ["记录目标与风险", "选择 direct/single_delegate/run", "按实际路由执行", "局部或集成检查", "run 完成后 Reviewer 一次语义评审"],
         "inputs": ["目标", "验收条件", "最小工单", "模型路由"],
         "outputs": ["运行状态", "变更结果", "review.json", "handoff.md"],
         "dependencies": [],
         "tests": ["tests/test_orchestration.py"],
         "evidence": ["skills/programmer-workflow/scripts/lib/orchestration.py", "skills/programmer-code-editor/SKILL.md", "skills/programmer-docs-editor/SKILL.md"],
+        "confidence": "high"
+      },
+      {
+        "id": "f-office-documents",
+        "name": "Word / Excel / PowerPoint 修改与同一 A 迭代",
+        "domain": "docs",
+        "status": "partial",
+        "priority": "P1",
+        "summary": "移植 Anthropic DOCX/XLSX/PPTX Skills，优先宿主后端；首次输出 A，后续在隐藏 work 修改并原子更新同一 A，支持外部修改检测、宏保护和显式另存。",
+        "user_value": "跨宿主复用成熟文档流程，避免版本膨胀和旧快照覆盖；缺少依赖时如实降级。",
+        "entry_points": ["office doctor/prepare", "office begin/finish/abort/status"],
+        "user_flow": ["选择后端并诊断", "begin 读取最新基线", "修改 work 并分级验证", "finish 原子更新 A"],
+        "inputs": ["Office 文件", "修改工单", "保留项"],
+        "outputs": ["DOCX/XLSX/PPTX", "同一 A 文件", "隐藏备份与验证记录"],
+        "dependencies": [],
+        "tests": ["tests/test_office.py"],
+        "evidence": ["skills/programmer-docs-editor/SKILL.md", "skills/programmer-docs-editor/NOTICE.md", "skills/programmer-workflow/scripts/lib/office.py", "tests/test_office.py"],
+        "confidence": "medium",
+        "notes": "代码与最小 OOXML 状态机已实现并测试；本机未安装可选文档包、LibreOffice/Pandoc/Poppler，真实渲染和公式重算未验证。"
+      },
+      {
+        "id": "f-workspace-maintenance",
+        "name": "工作区产物整理与脱敏反馈",
+        "domain": "workflow",
+        "status": "implemented",
+        "priority": "P1",
+        "summary": "Source/Runtime/Install 分离；audit/tidy 默认 dry-run，只移动已知插件产物并记录哈希，可回滚；默认每 7 天按需提醒，反馈默认关闭且 token 未知不估算。",
+        "user_value": "避免长期工作后计划、日志和原型散落，同时不碰用户文件。",
+        "entry_points": ["workspace audit/tidy/rollback", "feedback summary/export"],
+        "user_flow": ["audit", "dry-run", "用户批准 apply", "记录哈希清单", "需要时 rollback"],
+        "inputs": ["已知插件产物", "布局配置"],
+        "outputs": ["整理清单", "回滚记录", "结构化反馈 summary"],
+        "dependencies": [],
+        "tests": ["tests/test_workspace.py"],
+        "evidence": ["skills/programmer-workflow/scripts/lib/workspace.py", "skills/programmer-workflow/scripts/lib/feedback.py", "skills/programmer-workflow/workspace-layout.json"],
         "confidence": "high"
       },
       {
@@ -2651,14 +2741,14 @@
       },
       {
         "id": "f-prompt-coach",
-        "name": "可选长输入话术提示",
+        "name": "可选高置信度话术提示",
         "domain": "workflow",
         "status": "implemented",
         "priority": "P2",
-        "summary": "达到字符阈值才做本地要素检查，结构完整不打扰；缺项时让用户自行修改或按原文继续。",
-        "user_value": "改善需求表达而不自动改写、不上传或保存原文。",
-        "entry_points": ["promptCoachEnabled", "Kimi UserPromptSubmit", "DSH agent/pre-step"],
-        "user_flow": ["本地检查", "显示至多三条建议", "用户修改或绕过"],
+        "summary": "长度只做采样门槛；结构清楚的多需求长文直接执行，目标或高风险边界不清才暂停，非阻塞建议继续任务，手动模式支持任意长度。",
+        "user_value": "改善真正含混的需求，不因长而打断，不自动改写、不上传或保存原文。",
+        "entry_points": ["promptCoachEnabled", "prompt-coach --manual", "Kimi UserPromptSubmit", "DSH agent/pre-step"],
+        "user_flow": ["本地结构与风险检查", "判断 blocking", "阻塞时询问，非阻塞时继续"],
         "inputs": ["当前 prompt（仅内存）", "字符阈值"],
         "outputs": ["短附加上下文"],
         "dependencies": [],
@@ -2900,7 +2990,7 @@
           "超时"
         ],
         "outputs": [
-          "debug-logs/*/combined.log",
+          ".programmer-workflow/logs/*/combined.log",
           "meta.json"
         ],
         "dependencies": [],
@@ -3122,7 +3212,7 @@
       },
       {
         "id": "f-proto",
-        "name": "Prototype.html",
+        "name": ".programmer-workflow/prototypes/Prototype.html",
         "domain": "design",
         "status": "implemented",
         "priority": "P0",
@@ -3143,7 +3233,7 @@
           "design.json"
         ],
         "outputs": [
-          "Prototype.html"
+          ".programmer-workflow/prototypes/Prototype.html"
         ],
         "dependencies": [
           "f-review"
@@ -3587,6 +3677,23 @@
           "common.py safe_workspace_relative",
           "dsh-plugin/index.js safeRelative"
         ],
+        "confidence": "high"
+      },
+      {
+        "id": "f-community-feedback",
+        "name": "自愿使用场景与授权社区案例",
+        "domain": "distribution",
+        "status": "implemented",
+        "priority": "P2",
+        "summary": "README 邀请自愿分享行业、主要功能、具体例子和改进建议；案例公开前再次确认，Apache-2.0 与商用条件及 AI 辅助披露同步。",
+        "user_value": "低摩擦收集真实反馈，同时明确许可证权利、公开授权和隐私边界。",
+        "entry_points": ["GitHub Discussions", ".github/ISSUE_TEMPLATE/usage-scenario.md", "docs/Community-Cases.md"],
+        "user_flow": ["自愿填写四字段模板", "维护者联系", "分享者确认最终公开内容", "收录或撤下案例"],
+        "inputs": ["自愿且脱敏的使用反馈"],
+        "outputs": ["社区使用案例", "后续方向参考"],
+        "dependencies": [],
+        "tests": ["tests/test_manifests.py"],
+        "evidence": ["README.md", "docs/Community-Cases.md", ".github/ISSUE_TEMPLATE/usage-scenario.md", "AI-DISCLAIMER.md", "LICENSE"],
         "confidence": "high"
       },
       {

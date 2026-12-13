@@ -181,14 +181,13 @@ const maxRework = await call('/programmer-workflow/config', 'POST', '/programmer
 })
 assert.equal(maxRework.status, 200)
 
-// ------------------------------------------------ Lead route save validation
+// ------------------------------------------------ Legacy Lead fields are inert
 const dshBeforeLead = await call('/programmer-workflow/config', 'GET', '/programmer-workflow/config?host=dsh')
 const unpairedLead = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
   host: 'dsh',
   agentOrchestrationRoles: rolesWith(dshBeforeLead.data.config, 'lead', { provider: '', model: 'lead-model' }),
 })
-assert.equal(unpairedLead.status, 400, 'an unpaired DSH Lead route must be caught when saving')
-assert.match(unpairedLead.data.error, /agentOrchestrationRoles\.lead\.model/)
+assert.equal(unpairedLead.status, 200, 'legacy Lead pairing never blocks an unrelated settings save')
 const pairedLead = await call('/programmer-workflow/config', 'POST', '/programmer-workflow/config?host=dsh', {
   host: 'dsh',
   agentOrchestrationRoles: rolesWith(dshBeforeLead.data.config, 'lead', { provider: 'pref-provider', model: 'lead-model' }),
@@ -600,6 +599,14 @@ decision = await mod.promptCoachPreStep(
 assert.equal(decision.messages.length, 1)
 assert.equal(nextCalls, 1)
 assert.equal(stubCalls.length, 1, 'a short prompt must not spawn the checker')
+const historicalRemember = { ...originalMessage, id: 'history', content: [{ type: 'text', text: '记住：以后都使用现有测试' }] }
+nextCalls = 0
+decision = await mod.promptCoachPreStep(
+  ctx, { agent: mainAgent, messages: [originalMessage, historicalRemember, shortMessage], signal: new AbortController().signal }, nextStep, stubRunner,
+)
+assert.equal(decision.messages.length, 1, 'historical long prompts and remember requests inject nothing into the current prompt')
+assert.equal(nextCalls, 1)
+assert.equal(stubCalls.length, 1, 'only the latest user message is inspected')
 nextCalls = 0
 decision = await mod.promptCoachPreStep(
   ctx, { agent: childAgent, messages: [originalMessage], signal: new AbortController().signal }, nextStep, stubRunner,

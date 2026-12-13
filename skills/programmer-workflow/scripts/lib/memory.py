@@ -673,6 +673,12 @@ def boot_payload(workspace: Path | None = None) -> dict[str, Any]:
     except (OSError, ValueError, KeyError) as error:
         environment_info = {"probed": False, "error": str(error)}
         environment_line = f"ENVIRONMENT — 探测失败：{error}"
+    try:
+        from .workspace import maintenance_notice
+
+        maintenance = maintenance_notice(ws)
+    except (OSError, ValueError, KeyError) as error:
+        maintenance = {"remind": False, "error": str(error)}
     project_context: dict[str, Any] = {"enabled": False, "initialized": False, "text": "", "stale_count": 0}
     if cfg.get("host") in ("dsh", "kimi") and cfg.get("projectContextEnabled", True):
         from . import context as projectcontextlib
@@ -705,6 +711,7 @@ def boot_payload(workspace: Path | None = None) -> dict[str, Any]:
             "policy": "plugin policy only; the host's Plan/read-only/sandbox restrictions still apply",
         },
         "overrides": cfg.get("overrides", {}),
+        "maintenance": maintenance,
         "environment": environment_info,
         "environmentLine": environment_line,
         "memoryBudget": memory_budget,
@@ -787,7 +794,8 @@ def boot_text(workspace: Path | None = None) -> str:
                 "say so in one line and proceed (Plan mode approval still applies)."
             )
     route_labels = []
-    for role, route in orchestration["roles"].items():
+    for role in ("routine", "complex"):
+        route = orchestration["roles"].get(role) or {}
         if not route.get("model"):
             continue
         target = f"{route.get('provider')}/{route.get('model')}" if route.get("provider") else route.get("model")
@@ -799,7 +807,8 @@ def boot_text(workspace: Path | None = None) -> str:
     for warning in orchestration.get("warnings") or []:
         policy.append(f"- route warning: {warning}")
     if orchestration.get("leadUsesHostModel"):
-        policy.append("- lead uses the host's current main model; the lead route is a user preference, not an auto-switch")
+        policy.append("- lead uses the host's current main model; saved lead routes are ignored and never replace the session model")
+        policy.append("- unconfigured worker/requested routes fall back to the current session model; never infer it from default_model")
     policy.append(f"- project context auto-update: {'enabled' if payload['project_context'].get('autoUpdate') else 'disabled'}")
     if workflow["devOnlyDirect"]:
         policy.append("- dev-only/no-hardware fact found: you may add minimal reversible logging directly.")
@@ -824,6 +833,9 @@ def boot_text(workspace: Path | None = None) -> str:
         *([""] if payload["memoryBudget"].get("omitted") else []),
         "</programmer-workflow-memory>",
     ]
+    maintenance = payload.get("maintenance") or {}
+    if maintenance.get("remind"):
+        chunks.insert(-2, "WORKSPACE MAINTENANCE — " + str(maintenance.get("message") or "run workspace audit"))
     pending = payload["user"]["counts"].get("proposed", 0) + payload["workspace_memory"]["counts"].get("proposed", 0)
     if pending:
         chunks.insert(-2, f"Pending review: {pending} item(s). Ask the user before relying on them.")

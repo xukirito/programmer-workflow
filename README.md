@@ -8,12 +8,12 @@
 Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带日志的调试闭环、离线工程文档
 和设计原型。
 
-[![version](https://img.shields.io/badge/version-0.2.1--preview-orange)](CHANGELOG.md)
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![version](https://img.shields.io/badge/version-0.2.2--preview-orange)](CHANGELOG.md)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#适配情况)
 
-> **当前是 v0.2.1 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.1.md](docs/Release-Notes-0.2.1.md)。
+> **当前是 v0.2.2 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.2.md](docs/Release-Notes-0.2.2.md)。
 > 配置字段、HTML 评审契约、DSH Client bundle 和迁移脚本仍可能调整；
 > 不建议直接用于不可回滚的生产操作。真实宿主的迁移尚未由本插件验证，
 > 详见[适配情况](#适配情况)与 [docs/Migration.html](docs/Migration.html)。
@@ -24,9 +24,10 @@ Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带
 Programmer Workflow 把这些状态放到对话之外：
 
 - **记忆有完整生命周期**：启动只读 active，新任务按需 `memory recall`；明确记住、持久决策、重复证据和交接前形成候选，推断只进 `proposed`。合并归档必须审核，不按时间自动删除。
-- **三类 Agent + 动态专家**：只有 `lead/routine/complex` 三类；Leader 汇总需求和交付，普通/复杂执行可并行，按工单加载代码、文档、原型或评审 Skill。旧五角色配置自动迁移；简单任务仍直接处理，同文件按队列和哈希串行。
+- **三种执行路径 + 动态专家**：`direct` 保持当前 Agent，`single_delegate` 只派一个有界子 Agent，`run` 用于至少两个可分离工单。Lead 固定跟随当前会话模型；routine/complex 路由留空时继承当前会话，显式模型请求未配置时透明回退，不冒充请求模型。完整 run 保留同文件锁和一次最终语义评审。
 - **工程摘要快速接手**：架构、功能、硬件、协议、SDK/API 专题带证据哈希；启动只读短索引，验证后只更新受影响专题。
-- **可选话术提示**：长输入先由本地检查缺失要素，用户自行优化或按原文继续；不自动改写、不保存原文。
+- **可选智能话术提示**：结构完整的多需求长文直接执行；只有目标或高风险边界不清才暂停，非阻塞建议继续任务。支持手动检查任意长度，不自动改写、不保存原文。
+- **工作区产物可整理**：Source/Runtime/Install 分离，新计划、日志和原型默认进入 `.programmer-workflow/`；`workspace audit/tidy` 默认 dry-run，哈希回滚，默认每 7 天仅在发现候选时提醒。
 - **先计划再执行**：`workflowMode=plan` 时先生成 `plan.md` / `plan.html`，用户回复“执行”后才动项目；
   `full-authority` 只跳过例行批准，破坏性操作仍然确认。
 - **完整问询与卡住升级**：复杂需求一轮问全，不设轮内问题上限；结构化工具容量不足时使用同一轮文本问卷。重复说“修改不对/方向错了”等计入失败，达到阈值后停止同方向试错并给出方向选择。
@@ -36,26 +37,27 @@ Programmer Workflow 把这些状态放到对话之外：
 - **截图交给大模型识别**：`/screenshot` 或 `/截图` 捕获指定软件或屏幕并复制 PNG；
   Agent 用大模型自身的视觉能力读取文字，不调用 Windows OCR 或 Tesseract。
 - **DSH 余额与真实用量**：两行显示官方余额、今日/近7日 tokens；悬停/聚焦查看钱包和请求数，主卡跳转官方完整用量，独立按钮刷新。用量来自本机会话记录，缓存只有计数，关闭时不扫描。
-- **文档和原型可评审**：`Architecture.html`、`Features.html`、`Prototype.html` 都是离线单文件 HTML，
-  可以在浏览器里筛选、标注、导出评审 JSON，再回到对话。
+- **文档和原型可评审**：`Architecture.html`、`Features.html`、`Prototype.html` 都是离线单文件 HTML。源码与工程文档归 code skill；docs skill 处理 Word/Excel/PowerPoint，支持宿主后端和移植的 Anthropic 后端，首次生成 A、后续原子更新同一 A。
 
-整个包只依赖 Python 标准库与浏览器；不需要 MCP、数据库、云端账号或第三方 Python 包。
+整个核心包只依赖 Python 标准库与浏览器。Office 本地后端使用隔离的可选 Python/Node 包及 Pandoc、LibreOffice、Poppler；`office doctor` 检查，`office prepare` 永远只给 dry-run，未经批准不安装。
 
 ## 功能一览
 
 | 能力 | 入口 | 产出 |
 |---|---|---|
 | 用户 / 工作区记忆 | `memory`、`memory recall`、`boot`、`remember` 或任务事件触发 | `memory/MEMORY.md` + `memory.json`；候选审核、`audit/compact` 归档 |
-| 三类 Agent 与动态专家 | DSH/Kimi 设置 `agentOrchestrationMode`；`orchestration` CLI | lead/routine/complex 工单、专业 Skill、同文件锁、一次评审 |
+| 三种执行路径与动态专家 | `orchestration triage`；DSH/Kimi 设置 | direct / single_delegate / run、透明模型回退、同文件锁、一次评审 |
 | 工程上下文摘要 | `context init/upsert/check/affected` | `context/INDEX.md` + 架构/功能/集成专题与证据哈希 |
-| 长输入话术提示 | DSH/Kimi 设置 `promptCoachEnabled` | 本地优化方向；用户修改或按原文继续 |
-| Plan / Full authority | 设置页 `workflowMode`、`plan` 命令 | `plan.md` 或 `plan.html` |
+| 智能话术与记忆提醒 | `promptCoachEnabled`、`memoryNudgeEnabled`、`prompt-coach --manual` | 本地建议与协议提醒；不保存原文 |
+| 工作区整理与反馈 | `workspace audit/tidy/rollback`、`feedback summary/export` | dry-run 清单、哈希回退、脱敏结构化汇总 |
+| Plan / Full authority | 设置页 `workflowMode`、`plan` 命令 | `.programmer-workflow/plans/plan.md` 或 `plan.html` |
 | 卡壳恢复 | 对话触发、`stall` 命令 | 方向选项 + 计数状态 |
-| 调试与日志分诊 | `run`、`triage`、`env check` | `debug-logs/<label>/combined.log`、`TRIAGE.md` |
+| 调试与日志分诊 | `run`、`triage`、`env check` | `.programmer-workflow/logs/<label>/combined.log`、`TRIAGE.md` |
 | 环境预检与缓存 | `env probe`、`env check`、`boot` | `.programmer-workflow/environment.json` + 工作区记忆 |
 | 截图 / 大模型识别 / 剪贴板 | `/screenshot`（DSH 直命令）、`/截图`（Kimi/对话触发）、`screenshot` 命令 | 截图 PNG + 剪贴板图片 + 模型识别文本 |
 | DSH 余额与用量 | 设置 → 余额显示 | 两行账户卡 + 悬停摘要 + 官方用量跳转 + 增量计数缓存 |
 | 架构 / 功能文档 | `docs` 命令或“总结架构” | `docs/Architecture.html`、`docs/Features.html` |
+| Office 文档 | `office doctor/begin/finish/status`、宿主 Office Skill | DOCX/XLSX/PPTX、同一 A 文件、隐藏备份与分级验证 |
 | UI / 美术 / 模型原型 | `prototype` 命令或“先做个原型” | `Prototype.html` |
 | 插件 / 运行数据迁移 | DSH 设置页、`migrate-plugin` 命令 | 迁移脚本、回滚脚本、状态与校验 |
 
@@ -379,8 +381,8 @@ Kimi 还要求 `kimiMigrationTools` 目录同时含迁移与回滚脚本。本�
 ```text
 skills/programmer-workflow/     全员总则：SKILL.md、通用 references/、共享 scripts/templates/
 skills/programmer-leader/       Leader 专家与编排协议
-skills/programmer-code-editor/  代码、日志分诊、回归与回退
-skills/programmer-docs-editor/  文档专家与 Architecture/Features
+skills/programmer-code-editor/  源码、工程文档、日志分诊、回归与回退
+skills/programmer-docs-editor/  Word / Excel / PowerPoint、Anthropic 后端与 A 文件状态机
 skills/programmer-prototype-designer/ 原型专家
 skills/programmer-reviewer/     只读语义评审
 agents/                         leader / executor / complex-executor 绑定
@@ -419,17 +421,40 @@ Windows 上如果 `pwsh` 不可用，用系统自带的 `powershell`；安装器
 
 ## 版本与发布
 
-- 当前：`v0.2.1` 测试版，**未创建 GitHub Release / Tag**。
+- 当前：`v0.2.2` 测试版，**未创建 GitHub Release / Tag**。
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)。
 - 维护者发布步骤：[docs/GitHub-Publish.md](docs/GitHub-Publish.md)。
 - 发布前至少需要：全部测试通过、迁移在真实数据上验证、README 适配矩阵更新、确认没有个人路径/凭据。
 - 发现问题请开 GitHub Issue，附上宿主与版本、执行命令、脱敏后的错误日志；不要上传记忆文件或凭据。
 
-## 小建议
+## 使用场景征集
 
-- 希望大家多交流给建议，也可自行上传修复bug或提交你的修改
-- 该插件后续会不断更新我所使用过的agent的适配，会持续更新，也可有你们（大佬们）更新新的适配agent
+我非常希望了解本插件在实际场景中的用法，以帮助确定后续开发方向。如果你愿意分享，欢迎在 [GitHub Discussions](https://github.com/xukirito/programmer-workflow/discussions) 中描述你的使用行业、典型任务和效果反馈，也可以使用[两分钟使用场景模板](https://github.com/xukirito/programmer-workflow/issues/new?template=usage-scenario.md)。
+
+模板只问四件事：行业/领域、使用的主要功能、一个具体例子、可以改进的地方。所有字段都可以跳过。**所有分享均为自愿，不影响你依据 Apache-2.0 使用本项目的任何权利。**
+
+## 社区使用案例
+
+当有人主动分享使用场景时，维护者可以邀请其整理为[社区使用案例](docs/Community-Cases.md)。只有分享者再次确认最终公开内容、署名和脱敏结果后才会展示；可以匿名，也可以要求修改或撤下。希望这种方式让分享者获得可见度，也让后来者看到真实价值，而不是把反馈变成单向索取。
+
+## 开源与商用
+
+本项目根许可证为 [Apache-2.0](LICENSE)。在遵守许可证的前提下，你可以：
+
+- 将本插件用于个人、内部团队或商业项目；
+- 修改、复制和分发本项目，也可以分发闭源的衍生作品；
+- 将本项目作为更大系统的一部分，不因使用本项目而必须公开你自己的独立代码。
+
+通常需要履行的义务包括：在分发时附上 Apache-2.0 许可证，保留适用的版权和 `NOTICE` 声明，并对修改过的文件给出显著修改说明。Apache-2.0 还包含专利授权及责任限制，但不授予使用项目名称或标识的商标权。移植的 Anthropic 文档组件等第三方内容继续按各自许可证和声明处理。
+
+这是一份便于阅读的摘要，不替代[完整许可证](LICENSE)，也不构成法律意见。商用或生产部署前，请按你的分发方式、第三方组件和组织政策进行审查。
+
+## AI 辅助与使用免责声明
+
+本插件的功能思路、需求方向和部分设计决策由项目作者提出，架构讨论、代码、文档、测试和修改建议等环节使用了 AI 辅助。AI 辅助内容可能存在错误或遗漏，自动化测试和语义评审不能保证适用于所有环境。生产、商用、迁移、权限提升或处理敏感数据前，请独立审查、验证并保留必要备份。
+
+完整披露见 [AI-DISCLAIMER.md](AI-DISCLAIMER.md)。该说明不缩减你在 Apache-2.0 下的权利，也不构成额外使用限制。
 
 ## License
 
-[MIT](LICENSE) © 2026 Workflow Companion Contributors
+[Apache-2.0](LICENSE) © 2026 Workflow Companion Contributors。第三方声明见 [NOTICE](NOTICE) 和 `skills/programmer-docs-editor/NOTICE.md`。

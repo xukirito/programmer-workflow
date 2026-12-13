@@ -31,7 +31,7 @@ Plan 是审核门，不是宿主权限系统。宿主决定能否编辑或执行
    # 或 --format html；省略时使用设置中的 planFormat
    ```
 
-4. 默认输出工作区根目录 `plan.md` / `plan.html`，也可用 `--out` 指定工作区内路径。
+4. 默认输出 `.programmer-workflow/plans/plan.md` / `plan.html`，也可用 `--out` 指定工作区内路径。旧根目录计划由 `workspace audit/tidy` 识别和显式迁移。
 5. 等待用户明确批准；批准前不修改源码、不运行项目命令。
 6. 批准后按计划执行并逐项核对；现实与计划不一致时停止并重新确认。
 7. `plan` 使用 `run --yes`，`full-authority` 使用 `run --full-authority`；需要交互确认时可有意省略两者。

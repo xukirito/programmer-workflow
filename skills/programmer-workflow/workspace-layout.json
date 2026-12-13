@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "source": {
+    "description": "Hand-written skills, scripts, templates and specs; version controlled.",
+    "paths": ["skills", "agents", "commands", "scripts", "docs/spec.json", "examples"]
+  },
+  "runtime": {
+    "description": "Workspace-local generated state; never an install source.",
+    "root": ".programmer-workflow",
+    "directories": ["plans", "logs", "runs", "triages", "cache", "screenshots", "prototypes", "office", "feedback", "maintenance"]
+  },
+  "install": {
+    "description": "Managed copies owned by installers; do not edit by hand.",
+    "paths": ["dist", ".agents/skills", "plugins/managed"]
+  },
+  "published_generated": {
+    "description": "Reproducible public documents with stable review contracts.",
+    "paths": ["docs/Architecture.html", "docs/Features.html", "examples/demo-output"]
+  }
+}

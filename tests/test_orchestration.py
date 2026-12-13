@@ -349,6 +349,74 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(payload["status"]["status"], "active")
         self.assertEqual(payload["status"]["counts"]["unresolved"], 1)
 
+    def test_triage_single_delegate_and_current_session_fallback(self) -> None:
+        fallback = o.triage_task(self.ws, {
+            "goal": "analyze one difficult problem",
+            "execution_class": "complex",
+            "requested_model": "kimi-code/k3.1-pro",
+            "current_model": "kimi-code/kimi-for-coding",
+            "available_models": [],
+        })
+        self.assertEqual(fallback["execution_path"], "direct")
+        self.assertEqual(fallback["effective_model"], "kimi-code/kimi-for-coding")
+        self.assertEqual(fallback["route_source"], "current_session")
+        self.assertEqual(fallback["fallback_reason"], "requested_route_unconfigured")
+        self.assertFalse(fallback["use_delegate"])
+        routed = o.triage_task(self.ws, {
+            "goal": "analyze one difficult problem",
+            "requested_model": "kimi-code/k3.1-pro",
+            "current_model": "kimi-code/kimi-for-coding",
+            "available_models": ["kimi-code/k3.1-pro"],
+        })
+        self.assertEqual(routed["execution_path"], "single_delegate")
+        self.assertEqual(routed["execution_class"], "complex")
+        self.assertEqual(routed["effective_model"], "kimi-code/k3.1-pro")
+        self.assertEqual(routed["route_source"], "secondary_model_pool")
+        self.assertEqual(routed["model_route"]["model"], "kimi-code/k3.1-pro")
+        run = o.triage_task(self.ws, {
+            "goal": "two independent changes", "separable": True,
+            "tickets": [{"ticket_id": "a"}, {"ticket_id": "b"}],
+        })
+        self.assertEqual(run["execution_path"], "run")
+        self.assertEqual(run["ticket_count"], 2)
+        direct = o.triage_task(self.ws, {"goal": "one focused change"})
+        self.assertEqual(direct["execution_path"], "direct")
+
+    def test_triage_records_audit_and_rejects_unavailable_requested_alias(self) -> None:
+        spec = self.ws / "triage.json"
+        spec.write_text(json.dumps({
+            "goal": "single isolated analysis", "requested_model": "strong",
+            "requires_isolation": True, "available_models": [],
+        }), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "companion.py"), "orchestration", "triage",
+             "--host", "kimi", "--workspace", str(self.ws), "--spec", str(spec)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["execution_path"], "single_delegate")
+        self.assertEqual(payload["effective_model"], "current-session")
+        self.assertTrue(Path(payload["path"]).is_file())
+        with self.assertRaisesRegex(o.OrchestrationError, "not in the secondary_model pool"):
+            o.triage_task(self.ws, {
+                "goal": "explicit model", "requested_model": "strong", "available_models": ["other"],
+            })
+
+    def test_off_mode_blocks_run_triage_and_init(self) -> None:
+        global_dir = Path(os.environ["PROGRAMMER_WORKFLOW_GLOBAL"])
+        global_dir.mkdir(parents=True, exist_ok=True)
+        (global_dir / "config.json").write_text(json.dumps({"agentOrchestrationMode": "off"}), encoding="utf-8")
+        result = o.triage_task(self.ws, {
+            "goal": "two otherwise separable changes", "separable": True,
+            "tickets": [{"ticket_id": "a"}, {"ticket_id": "b"}],
+        })
+        self.assertEqual(result["execution_path"], "direct")
+        self.assertEqual(result["fallback_reason"], "orchestration_off")
+        self.assertFalse(result["use_delegate"])
+        with self.assertRaisesRegex(o.OrchestrationError, "agentOrchestrationMode is off"):
+            self.create()
+
     def test_default_worker_route_and_complex_escalation(self) -> None:
         global_dir = Path(os.environ["PROGRAMMER_WORKFLOW_GLOBAL"])
         global_dir.mkdir(parents=True, exist_ok=True)
@@ -365,7 +433,7 @@ class OrchestrationTests(unittest.TestCase):
             {"ticket_id": "routine", "role": "code", "goal": "routine", "write_files": ["shared.txt"]},
             {"ticket_id": "hard", "role": "code", "goal": "hard", "write_files": ["other.txt"], "difficulty": "complex"},
         ])
-        self.assertEqual(run["lead_route"]["model"], "pm-default")
+        self.assertEqual(run["lead_route"], {})
         loaded = o._load_run(self.ws, run["run_id"])
         self.assertEqual(loaded["tickets"][0]["model_route"]["model"], "code-default")
         self.assertEqual(loaded["tickets"][1]["model_route"]["model"], "strong-default")
@@ -402,43 +470,32 @@ class OrchestrationTests(unittest.TestCase):
             text = (ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
             self.assertNotRegex(text.split("---", 2)[1], r"(?m)^model:")
 
-    def test_lead_route_is_a_preference_not_an_init_blocker(self) -> None:
+    def test_lead_route_is_ignored_but_worker_route_stays_strict(self) -> None:
         config_dir = Path(os.environ["PROGRAMMER_WORKFLOW_GLOBAL"])
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / "config.json").write_text(json.dumps({
-            "agentOrchestrationRoles": {"lead": {"provider": "pref-provider", "model": "", "effort": "", "skill": ""}}
+            "agentOrchestrationRoles": {"lead": {"provider": "pref-provider", "model": "lead-model", "effort": "high", "skill": ""}}
         }), encoding="utf-8")
         run = self.create()
         state = o.status(self.ws, run["run_id"])
-        self.assertEqual(state["lead_route"]["provider"], "pref-provider")
-        self.assertEqual(
-            state["lead_route_warnings"],
-            ["role lead: provider is ignored on Kimi; put a secondary_model pool alias in model"],
-        )
-        # A Worker default route stays strict; fixing Lead must not weaken it.
+        self.assertEqual(state["lead_route"], {})
+        self.assertEqual(state["lead_route_warnings"], [])
         (config_dir / "config.json").write_text(json.dumps({
             "agentOrchestrationRoles": {
-                "lead": {"provider": "", "model": "", "effort": "", "skill": ""},
+                "lead": {"provider": "", "model": "lead-model", "effort": "", "skill": ""},
                 "code": {"provider": "p", "model": "", "effort": "", "skill": "programmer-code-editor"},
             }
         }), encoding="utf-8")
         with self.assertRaisesRegex(o.OrchestrationError, "provider requires a model"):
             self.create([{"ticket_id": "code", "role": "code", "goal": "code", "write_files": ["shared.txt"]}])
-        # DSH Lead model without provider is a warning, not a hard failure.
         os.environ["PROGRAMMER_WORKFLOW_HOST"] = "dsh"
         (config_dir / "config.json").write_text(json.dumps({
-            "agentOrchestrationRoles": {"lead": {"provider": "pref-provider", "model": "", "effort": "", "skill": ""}}
+            "agentOrchestrationRoles": {"lead": {"provider": "pref-provider", "model": "lead-model", "effort": "", "skill": ""}}
         }), encoding="utf-8")
         run = self.create([{"ticket_id": "dsh-ticket", "role": "code", "goal": "dsh", "write_files": ["other.txt"]}])
         state = o.status(self.ws, run["run_id"])
-        self.assertEqual(state["lead_route_warnings"], ["role lead: provider requires a model"])
-        (config_dir / "config.json").write_text(json.dumps({
-            "agentOrchestrationRoles": {"lead": {"provider": "", "model": "lead-model", "effort": "", "skill": ""}}
-        }), encoding="utf-8")
-        run = self.create([{"ticket_id": "dsh-model", "role": "code", "goal": "dsh", "write_files": ["other.txt"]}])
-        state = o.status(self.ws, run["run_id"])
-        self.assertEqual(state["lead_route"]["model"], "lead-model")
-        self.assertEqual(state["lead_route_warnings"], ["role lead: DSH provider/model must be paired"])
+        self.assertEqual(state["lead_route"], {})
+        self.assertEqual(state["lead_route_warnings"], [])
 
 
 if __name__ == "__main__":

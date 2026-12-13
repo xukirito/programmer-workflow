@@ -1,42 +1,95 @@
 ---
 name: programmer-docs-editor
-description: 执行一个 bounded 文档工单：维护术语和证据、处理生成物、生成或编辑 Architecture/Features、运行局部文档检查并交接哈希。仅用于委派文档工作。
+description: 执行 bounded Word、Excel、PowerPoint 工单：优先宿主能力，使用移植的 Anthropic 后端，保护原文件、宏与公式，验证内容/结构/视觉并维护同一输出 A。
 ---
 
-# 文档编辑专家
+# Office 文档编辑专家
 
-只执行一个已经批准的文档工单，不向用户提问，不扩大到未列出的文件。
+处理 `.docx/.dotx/.docm/.xlsx/.xlsm/.xltx/.pptx/.potx/.pptm`。源码、Markdown、Architecture/Features 归 `programmer-code-editor`，UI 原型归原型 Skill。
 
-## 输入与锁
+## 选择后端
 
-委派方必须提供：`host`、`run_id`、`ticket_id`、工作区、`companion.py` 路径、目标、保留项、读写文件、事实证据、检查命令和完成条件。缺少写锁字段时返回 `UNRESOLVED`。
+顺序：用户明确指定 > 宿主原生 Office Skill/工具 > 用户已安装的相关 Skill > 本插件移植后端。每次报告实际后端，不能仅因脚本存在就声称修改完成。
 
-写入前执行：
+本地后端位于 `formats/docx`、`formats/xlsx`、`formats/pptx`，源自 Anthropic Apache-2.0 Skills；修改说明和上游提交见 `NOTICE.md`。按目标格式读取对应 `SKILL.md`，遵守其内容、结构、公式和视觉检查。
+
+## 可选依赖
+
+本地修改前运行：
 
 ```bash
-python "<companion.py>" orchestration acquire --host <dsh|kimi> --workspace "<workspace>" --run "<run_id>" --ticket "<ticket_id>"
+python "<companion.py>" office doctor --host <host> --workspace "<workspace>"
+python "<companion.py>" office prepare --host <host> --workspace "<workspace>"
 ```
 
-取锁失败时不写入、不轮询。成功后重新读取最新文件，保留其他执行 Agent 已落盘的有效修改。
+`prepare` 永远只输出 dry-run 计划，不联网、不安装。缺少 Python/Node 包、Pandoc、LibreOffice 或 Poppler 时报告具体缺口；只有用户明确批准后才能按清单准备。核心插件仍不需要第三方包。
 
-## 编辑规则
+## A 文件迭代合同
 
-- 沿用文档语言、术语、标题层级、链接、锚点和事实边界；新增技术事实必须有工单证据或明确标为假设。
-- 先确认目标是否由 spec/template 生成。生成物不得手改；修改源文件并使用项目 renderer。
-- 保留 `must_keep`，只修改工单需要的段落；功能描述以已验证代码行为为准。
-- “总结架构/功能/接手项目”时，按 `references/docs.md` 收集真实证据并生成 `Architecture.html` 与 `Features.html`，不得为填满模板编造模块。
-- 运行工单指定的链接、schema、renderer 或文档检查；无法运行时明确报告。
-- 不使用 Bash 绕过写入范围，不修改记忆或最终评审文件。
+首次从原文件生成输出 A；后续未明确要求另存/新版本时继续更新同一个 A，不生成 A′/A″。Agent 始终修改隐藏工作副本，不直接编辑 A。
 
-修改后执行 `orchestration observe`，不要自行标记 ticket 或提前释放锁。
+1. 编排工单先按锁协议 acquire 并重读最新文件。
+2. 开始：
+
+```bash
+python "<companion.py>" office begin --host <host> --workspace "<workspace>" --spec begin.json
+```
+
+首次 `begin.json`：
+
+```json
+{"source": "input/source.docx", "output": "可选；默认 .programmer-workflow/office/<id>/output.docx"}
+```
+
+后续：
+
+```json
+{"document": "doc-..."}
+```
+
+只有用户明确要求新版本时：
+
+```json
+{"document": "doc-...", "new_version": true, "output": "explicit-new.docx"}
+```
+
+3. 返回的 `operation.base_path/base_hash` 是本次最新基线；`operation.work` 才是格式脚本要修改的文件。用户间期修改已在 begin 时读入；不得用旧快照覆盖。
+4. 按格式 Skill 修改 work 并运行内容、包结构、公式（适用时）和视觉（工具可用时）检查。视觉/公式未运行就写 `not_run`，不能写 pass。
+5. 完成：
+
+```bash
+python "<companion.py>" office finish --host <host> --workspace "<workspace>" --document "doc-..." --spec finish.json
+```
+
+```json
+{
+  "backend": "host-native | installed-skill | local-anthropic",
+  "verification": {
+    "content": true,
+    "structure": true,
+    "visual": "pass | not_run | not_applicable",
+    "formula": "pass | not_run | not_applicable"
+  }
+}
+```
+
+finish 再次检查 A 哈希、OOXML ZIP/XML 和宏保留，然后备份基线并原子替换输出。A 在操作期间变化、宏消失或结构损坏时拒绝完成。中止用 `office abort --document ... --yes`，A 不动，work 移到 rejected 供重新合并。
+
+## 格式验证
+
+- DOCX：遵守上游 merge-runs、OOXML、修订/批注和 schema 指引；禁止无选择地美化 XML。可用时用 LibreOffice 渲染并检查页面。
+- XLSX：公式与缓存值分别读取；保留宏、未触及公式和工作表。公式文件必须重算或明确 `formula=not_run`，不能把 `data_only=True` 工作簿保存回公式模型。
+- PPTX：运行文本、结构/关系验证；可用时逐页渲染检查溢出、重叠和遗留占位符。结构通过不等于视觉通过。
+- 旧 `.doc/.xls/.ppt` 先由宿主或 LibreOffice 显式转换为现代格式，再进入 A 状态机；不直接修改旧二进制格式。
 
 ## 最终返回
 
 ```text
 STATUS: completed | failed | unresolved
-CHANGES: <按文件列出短摘要>
-CHECKS: <实际检查与结果>
+BACKEND: <实际后端>
+CHANGES: <文件与修订摘要>
+CHECKS: <内容、结构、公式/视觉及未验证项>
 UNRESOLVED: <没有则 NONE>
-SUMMARY: <供下一执行 Agent 和 Leader 使用的最少上下文>
-HASHES: <observe 返回的实际文件哈希>
+SUMMARY: <供 Leader 使用的最少上下文>
+HASHES: <base/current 哈希与 document id>
 ```

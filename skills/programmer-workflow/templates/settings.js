@@ -26,15 +26,17 @@
   var INT_FIELDS = [
     'satisfactionThreshold', 'bugfixThreshold', 'retentionDays',
     'agentOrchestrationMaxWorkers', 'agentOrchestrationMaxReworkRounds',
-    'memoryBootCharBudget', 'projectContextBootCharBudget', 'promptCoachCharThreshold'
+    'memoryBootCharBudget', 'projectContextBootCharBudget', 'promptCoachCharThreshold',
+    'workspaceMaintenanceReminderDays'
   ]
   var SELECT_FIELDS = ['workflowMode', 'planFormat', 'agentOrchestrationMode']
   var BOOL_FIELDS = [
     'userMemoryEnabled', 'workspaceMemoryEnabled', 'devOnlyAutoInstrument',
     'docsEnabled', 'prototypeEnabled', 'migrationActionEnabled', 'screenshotEnabled',
-    'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled'
+    'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled', 'memoryNudgeEnabled',
+    'workspaceMaintenanceEnabled', 'feedbackEnabled'
   ]
-  var ROLE_NAMES = ['lead', 'routine', 'complex']
+  var ROLE_NAMES = ['routine', 'complex']
   var ROLE_FIELDS = ['provider', 'model', 'effort']
   var ROLE_LABELS = {
     lead: 'leader · 经理 / 需求与交付', routine: 'routine · 普通执行 Agent',

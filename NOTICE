@@ -1,0 +1,9 @@
+Programmer Workflow
+Copyright 2026 Workflow Companion Contributors
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+Third-party components:
+- Adapted Anthropic DOCX/XLSX/PPTX Skills under skills/programmer-docs-editor/formats/ are Apache-2.0 licensed. Their original LICENSE.txt files and the upstream notice in skills/programmer-docs-editor/NOTICE.md are preserved.
+
+AI-assisted development and use notice: see AI-DISCLAIMER.md.

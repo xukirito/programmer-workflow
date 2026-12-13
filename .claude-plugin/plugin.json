@@ -1,10 +1,10 @@
 {
   "name": "programmer-workflow",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Persistent user/workspace memory with approval, stall escalation, instrumented debugging, interactive architecture/feature docs, and UI/art/model prototypes.",
   "author": {
     "name": "Programmer Workflow Contributors"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "keywords": ["memory", "debugging", "architecture", "prototype", "workflow", "agent-skills"]
 }

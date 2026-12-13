@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { UsageAggregator } from './usage.js'
 
 const ENTRY_ID = 'programmer-workflow'
-const VERSION = '0.2.1'
+const VERSION = '0.2.2'
 // Public defaults are empty: the settings page asks the user for a target.
 // A machine-specific default must never ship, or a fresh install points at
 // a drive/path that only the original author has.
@@ -80,9 +80,9 @@ function normalizeRoles(value) {
 
 const DEFAULT_CONFIG = {
   workspaceDataDir: '.programmer-workflow',
-  debugLogDir: 'debug-logs',
+  debugLogDir: '.programmer-workflow/logs',
   docsDir: 'docs',
-  prototypeFile: 'Prototype.html',
+  prototypeFile: '.programmer-workflow/prototypes/Prototype.html',
   userMemoryEnabled: true,
   workspaceMemoryEnabled: true,
   satisfactionThreshold: 3,
@@ -114,6 +114,10 @@ const DEFAULT_CONFIG = {
   projectContextAutoUpdate: true,
   projectContextBootCharBudget: 2500,
   promptCoachEnabled: false,
+  memoryNudgeEnabled: true,
+  workspaceMaintenanceEnabled: true,
+  workspaceMaintenanceReminderDays: 7,
+  feedbackEnabled: false,
   promptCoachCharThreshold: 1000,
   promptCoachMode: 'advise',
 }
@@ -129,12 +133,14 @@ const BOOL_FIELDS = [
   'userMemoryEnabled', 'workspaceMemoryEnabled',
   'devOnlyAutoInstrument', 'docsEnabled', 'prototypeEnabled', 'promptMigration',
   'migrationActionEnabled', 'screenshotEnabled', 'balanceDisplay',
-  'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled',
+  'projectContextEnabled', 'projectContextAutoUpdate', 'promptCoachEnabled', 'memoryNudgeEnabled',
+  'workspaceMaintenanceEnabled', 'feedbackEnabled',
 ]
 const INT_FIELDS = [
   'satisfactionThreshold', 'bugfixThreshold', 'retentionDays', 'balanceRefreshSeconds',
   'agentOrchestrationMaxWorkers', 'agentOrchestrationMaxReworkRounds',
   'memoryBootCharBudget', 'projectContextBootCharBudget', 'promptCoachCharThreshold',
+  'workspaceMaintenanceReminderDays',
 ]
 // Same per-field ranges as skills/programmer-workflow/scripts/lib/config.py
 // (INT_LIMITS). Saving out of range must be a field error, not a silent clamp.
@@ -148,6 +154,7 @@ const INT_LIMITS = {
   memoryBootCharBudget: [500, 50000],
   projectContextBootCharBudget: [200, 20000],
   promptCoachCharThreshold: [100, 50000],
+  workspaceMaintenanceReminderDays: [1, 90],
 }
 
 const HOSTS = {
@@ -296,6 +303,7 @@ function normalizeConfig(input) {
   config.memoryBootCharBudget = clampInt(source.memoryBootCharBudget, 6000, 500, 50000)
   config.projectContextBootCharBudget = clampInt(source.projectContextBootCharBudget, 2500, 200, 20000)
   config.promptCoachCharThreshold = clampInt(source.promptCoachCharThreshold, 1000, 100, 50000)
+  config.workspaceMaintenanceReminderDays = clampInt(source.workspaceMaintenanceReminderDays, 7, 1, 90)
   config.agentOrchestrationMode = ORCHESTRATION_MODES.includes(source.agentOrchestrationMode) ? source.agentOrchestrationMode : 'adaptive'
   config.agentOrchestrationRoles = normalizeRoles(source.agentOrchestrationRoles)
   config.agentOrchestrationSkills = normalizeSkills(source.agentOrchestrationSkills, source.agentOrchestrationRoles)
@@ -366,20 +374,6 @@ function validateConfigInput(source, host = 'dsh') {
           if (typeof route[field] !== 'string' || route[field].length > 200 || /[\x00-\x1f\x7f]/.test(route[field])) {
             errors.push(`agentOrchestrationRoles.${name}.${field} 必须是不超过 200 字符的字符串`)
           }
-        }
-      }
-      // The Lead route is a host-selection preference, not a dispatch route:
-      // reject values that cannot describe a model here so every
-      // `orchestration init` does not fail later.
-      const lead = roles.lead
-      if (lead && typeof lead === 'object' && !Array.isArray(lead)) {
-        const provider = String(lead.provider || '').trim()
-        const model = String(lead.model || '').trim()
-        if (provider && !model) {
-          errors.push('agentOrchestrationRoles.lead.provider: lead 填了 provider 时必须同时填 model')
-        }
-        if (normalizeHost(host) === 'dsh' && model && !provider) {
-          errors.push('agentOrchestrationRoles.lead.model: DSH 下 lead 的 provider 与 model 必须成对填写，或留空使用宿主当前主模型')
         }
       }
     }
@@ -1675,12 +1669,21 @@ function ensureBundledSkill() {
 }
 
 function userPromptText(messages) {
-  return (messages || [])
-    .filter((message) => message && message.role === 'user' && message.source && message.source.kind === 'user')
-    .flatMap((message) => Array.isArray(message.content) ? message.content : [])
+  const users = (messages || []).filter((message) => message && message.role === 'user' && message.source && message.source.kind === 'user')
+  const message = users[users.length - 1]
+  return (message && Array.isArray(message.content) ? message.content : [])
     .filter((block) => block && block.type === 'text')
     .map((block) => block.text)
     .join('\n')
+}
+
+function memoryNudgeCandidate(text) {
+  const value = String(text || '').toLowerCase()
+  if (!value.trim() || value.trimStart().startsWith('/')) return false
+  return [
+    '记住', '以后都', '今后都', '这个项目都', 'remember this', 'from now on',
+    '我说过', '上次也', '你又不', '不要再', '以后别', '一直都要', '每次都', 'i said', 'again you',
+  ].some(token => value.includes(token))
 }
 
 let promptCoachWarningShown = false
@@ -1694,11 +1697,15 @@ async function promptCoachPreStep(ctx, payload, next, run = runCompanion) {
   let delegated = false
   try {
     const config = readConfig('dsh')
-    if (!config.promptCoachEnabled || !payload.messages || payload.messages.length === 0) return next()
+    const coachEnabled = Boolean(config.promptCoachEnabled)
+    const memoryEnabled = config.memoryNudgeEnabled !== false
+    if ((!coachEnabled && !memoryEnabled) || !payload.messages || payload.messages.length === 0) return next()
     const header = payload.agent && payload.agent.session && payload.agent.session.header
     if (!header || header.origin === 'subagent' || Number(header.delegationDepth || 0) > 0) return next()
     const prompt = userPromptText(payload.messages)
-    if (!prompt || prompt.length < config.promptCoachCharThreshold || prompt.includes('按原文继续')) return next()
+    const memoryCandidate = memoryEnabled && memoryNudgeCandidate(prompt)
+    const coachCandidate = coachEnabled && prompt.length >= config.promptCoachCharThreshold && !prompt.includes('按原文继续')
+    if (!prompt || (!memoryCandidate && !coachCandidate)) return next()
     const cli = companionForHost('dsh')
     if (!cli) return next()
     let workspace = process.cwd()

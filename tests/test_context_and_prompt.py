@@ -20,6 +20,7 @@ SCRIPTS = ROOT / "skills" / "programmer-workflow" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from lib import context as contextlib_project  # noqa: E402
+from lib import memory_nudge  # noqa: E402
 from lib import prompt_coach  # noqa: E402
 from lib.memory import MemoryStore, boot_payload, boot_text, budgeted_memory_entries  # noqa: E402
 
@@ -131,10 +132,7 @@ class ContextPromptTests(unittest.TestCase):
         self.assertEqual(payload["orchestration"]["maxWorkers"], 2)
         self.assertFalse(payload["project_context"]["autoUpdate"])
         self.assertTrue(payload["orchestration"]["leadUsesHostModel"])
-        self.assertEqual(
-            payload["orchestration"]["warnings"],
-            ["role lead: provider is ignored on Kimi; put a secondary_model pool alias in model"],
-        )
+        self.assertEqual(payload["orchestration"]["warnings"], [])
         text = boot_text(self.ws)
         self.assertIn("orchestration is off: for complex or separable work", text)
         self.assertIn("pros/cons", text)
@@ -174,6 +172,54 @@ class ContextPromptTests(unittest.TestCase):
         self.assertIn("按原文继续", prompt_coach.additional_context(result))
         self.assertFalse(prompt_coach.inspect_prompt("按原文继续", 1)["triggered"])
         self.assertFalse(prompt_coach.inspect_prompt("short", 100)["triggered"])
+
+    def test_prompt_coach_nonblocking_risk_and_manual(self) -> None:
+        optional = prompt_coach.inspect_prompt("请修改当前项目的配置读取逻辑。" * 50, 100)
+        self.assertTrue(optional["triggered"])
+        self.assertFalse(optional["blocking"])
+        self.assertIn("Do not pause", prompt_coach.additional_context(optional))
+        risky = prompt_coach.inspect_prompt("请删除这些文件。" * 50, 100)
+        self.assertTrue(risky["blocking"])
+        self.assertEqual(risky["kind"], "missing_constraints")
+        structured_risky = """# 目标
+删除当前仓库中的旧构建文件。
+# 背景
+当前项目已有多个构建目录。
+# 验收
+删除后运行测试并确认通过。
+# 输出
+给出删除清单和测试结果。
+""" + "补充说明。\n" * 100
+        structured_result = prompt_coach.inspect_prompt(structured_risky, 100)
+        self.assertTrue(structured_result["triggered"])
+        self.assertTrue(structured_result["blocking"])
+        self.assertEqual(structured_result["kind"], "missing_constraints")
+        manual = prompt_coach.inspect_prompt("请优化一下。", 50000, manual=True)
+        self.assertTrue(manual["triggered"])
+        self.assertTrue(manual["blocking"])
+        structured = """1. 修改 a.py：保持现有接口并运行单元测试。
+2. 修改 b.py：只新增输入校验，保持错误格式。
+3. 更新 README：说明当前行为并给出验证命令。
+背景：当前仓库已有测试。范围：只改上述文件。约束：不得改变公开契约。
+验收：运行现有测试并全部通过。输出：变更摘要和测试结果。
+""" + "补充上下文。\n" * 100
+        self.assertFalse(prompt_coach.inspect_prompt(structured, 100)["triggered"])
+
+    def test_memory_nudges_are_protocol_only(self) -> None:
+        explicit = memory_nudge.inspect_memory_prompt("以后都使用现有测试命令")
+        self.assertEqual(explicit["kind"], "explicit_remember")
+        self.assertFalse(explicit["prompt_stored"])
+        self.assertIn("active only", memory_nudge.additional_context(explicit))
+        correction = memory_nudge.inspect_memory_prompt("上次也说过不要再扩大范围")
+        self.assertEqual(correction["kind"], "persistent_correction")
+        self.assertIn("finish the current task first", memory_nudge.additional_context(correction))
+        self.assertFalse(memory_nudge.inspect_memory_prompt("修改这个文件")["triggered"])
+        with mock.patch.object(hook.sys, "stdin", io.StringIO(json.dumps({"cwd": str(self.ws), "prompt": "记住这个项目都使用现有测试"}))):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(hook.main(), 0)
+            self.assertIn("MEMORY NUDGE", out.getvalue())
+            self.assertNotIn("记住这个项目", out.getvalue())
 
     def test_real_subprocess_utf8_stdin_and_hook_stdout(self) -> None:
         global_dir = Path(os.environ["PROGRAMMER_WORKFLOW_GLOBAL"])

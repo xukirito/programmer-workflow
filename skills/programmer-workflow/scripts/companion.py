@@ -32,8 +32,11 @@ if str(SCRIPT_DIR) not in sys.path:
 from lib import context as projectcontextlib  # noqa: E402
 from lib import debug as debuglib  # noqa: E402
 from lib import environment as envlib  # noqa: E402
+from lib import feedback as feedbacklib  # noqa: E402
 from lib import hosts as hostslib  # noqa: E402
 from lib import migration as migrationlib  # noqa: E402
+from lib import memory_nudge as memorynudgelib  # noqa: E402
+from lib import office as office_lib  # noqa: E402
 from lib import orchestration as orchestrationlib  # noqa: E402
 from lib import plan as planlib  # noqa: E402
 from lib import prompt_coach as promptcoachlib  # noqa: E402
@@ -41,6 +44,7 @@ from lib import scan as scanlib  # noqa: E402
 from lib import screenshot as screenshotlib  # noqa: E402
 from lib import settings as settingslib  # noqa: E402
 from lib import stall as stalllib  # noqa: E402
+from lib import workspace as workspacelib  # noqa: E402
 from lib.common import (  # noqa: E402
     SCHEMA_VERSION,
     SKILL_NAME,
@@ -81,7 +85,7 @@ from lib.memory import (  # noqa: E402
 from lib.render import pages as pagelib  # noqa: E402
 from lib.render import spec as speclib  # noqa: E402
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 
 # --------------------------------------------------------------------------
@@ -627,7 +631,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         else:
             emit(f"plan 校验通过：{plan['title']}（{len(plan['steps'])} 步，{fmt}）")
         return 0
-    default_name = "plan.html" if fmt == "html" else "plan.md"
+    default_name = str((workspace_state(root) / "plans" / ("plan.html" if fmt == "html" else "plan.md")).relative_to(root))
     out = workspace_output_path(root, args.out, default_name)
     planlib.write_plan(plan, out, fmt)
     payload = {
@@ -823,11 +827,34 @@ def cmd_prompt_coach(args: argparse.Namespace) -> int:
         payload = {}
     prompt = payload.get("prompt") if isinstance(payload, dict) else ""
     config = load_plugin_config(_root(args))
-    result = {"triggered": False, "suggestions": [], "additional_context": "", "prompt_stored": False}
-    if config.get("promptCoachEnabled", False):
-        checked = promptcoachlib.inspect_prompt(prompt, int(config["promptCoachCharThreshold"]))
-        result = {**checked, "additional_context": promptcoachlib.additional_context(checked)}
+    manual = bool(getattr(args, "manual", False) or (isinstance(payload, dict) and payload.get("manual")))
+    result = {"triggered": False, "blocking": False, "suggestions": [], "additional_context": "", "prompt_stored": False}
+    checked = result
+    if manual or config.get("promptCoachEnabled", False):
+        checked = promptcoachlib.inspect_prompt(prompt, int(config["promptCoachCharThreshold"]), manual=manual)
+    contexts = [promptcoachlib.additional_context(checked)]
+    memory = {"triggered": False, "kind": "none", "prompt_stored": False}
+    if not manual and config.get("memoryNudgeEnabled", True):
+        memory = memorynudgelib.inspect_memory_prompt(prompt)
+        contexts.append(memorynudgelib.additional_context(memory))
+    result = {
+        **checked,
+        "triggered": bool(checked.get("triggered") or memory.get("triggered")),
+        "memory_nudge": memory,
+        "additional_context": "\n\n".join(item for item in contexts if item),
+    }
     emit_json(result)
+    if checked.get("triggered"):
+        feedbacklib.record_feedback(_root(args), {
+            "execution_path": "direct",
+            "effective_model": "current-session",
+            "prompt_coach": {
+                "triggered": True,
+                "blocking": checked.get("blocking", False),
+                "kind": checked.get("kind", "none"),
+                "continued": not checked.get("blocking", False),
+            },
+        })
     return 0
 
 
@@ -854,7 +881,10 @@ def cmd_context(args: argparse.Namespace) -> int:
 def cmd_orchestration(args: argparse.Namespace) -> int:
     workspace = _root(args)
     action = args.orchestration_action
-    if action == "route":
+    if action == "triage":
+        spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+        payload = orchestrationlib.record_triage(workspace, spec)
+    elif action == "route":
         payload = orchestrationlib.role_route(workspace, args.role, args.difficulty)
     else:
         run_id = getattr(args, "run", None)
@@ -917,6 +947,66 @@ def cmd_orchestration(args: argparse.Namespace) -> int:
             }
         else:
             raise ValueError(f"unknown orchestration action: {action}")
+    emit_json(payload)
+    return 0
+
+
+def cmd_office(args: argparse.Namespace) -> int:
+    workspace = _root(args)
+    action = args.office_action
+    if action == "doctor":
+        payload = office_lib.office_doctor(workspace)
+    elif action == "prepare":
+        payload = office_lib.prepare_office(workspace)
+    elif action == "begin":
+        spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+        payload = office_lib.begin_office(workspace, spec)
+    elif action == "finish":
+        spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+        payload = office_lib.finish_office(workspace, args.document, spec)
+    elif action == "abort":
+        if not args.yes:
+            raise ValueError("office abort requires --yes; current A is preserved and work moves to rejected/")
+        payload = office_lib.abort_office(workspace, args.document)
+    elif action == "status":
+        payload = office_lib.office_status(workspace, args.document)
+    else:
+        raise ValueError(f"unknown Office action: {action}")
+    emit_json(payload)
+    return 0
+
+
+def cmd_workspace(args: argparse.Namespace) -> int:
+    workspace = _root(args)
+    if args.workspace_action == "audit":
+        payload = workspacelib.audit_workspace(workspace)
+    elif args.workspace_action == "tidy":
+        apply = bool(args.apply)
+        if apply and not args.yes:
+            raise ValueError("workspace tidy --apply requires explicit --yes; run without --apply for dry-run")
+        payload = workspacelib.tidy_workspace(workspace, apply=apply)
+    elif args.workspace_action == "rollback":
+        if not args.yes:
+            raise ValueError("workspace rollback requires explicit --yes")
+        payload = workspacelib.rollback_tidy(workspace, _path_arg(args.manifest, args))
+    else:
+        raise ValueError(f"unknown workspace action: {args.workspace_action}")
+    emit_json(payload)
+    return 0
+
+
+def cmd_feedback(args: argparse.Namespace) -> int:
+    workspace = _root(args)
+    if args.feedback_action == "record":
+        spec = json.loads(_path_arg(args.spec, args).read_text(encoding="utf-8-sig"))
+        payload = feedbacklib.record_feedback(workspace, spec)
+    elif args.feedback_action == "summary":
+        payload = feedbacklib.summarize_feedback(workspace)
+    elif args.feedback_action == "export":
+        output = workspace_output_path(workspace, args.out, ".programmer-workflow/feedback/summary.json") if args.out else None
+        payload = feedbacklib.export_feedback(workspace, output)
+    else:
+        raise ValueError(f"unknown feedback action: {args.feedback_action}")
     emit_json(payload)
     return 0
 
@@ -1196,7 +1286,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_workspace(p)
     p.add_argument("--spec", required=True, help="plan spec JSON")
     p.add_argument("--format", choices=["md", "html"], help="default from settings planFormat")
-    p.add_argument("--out", default="", help="workspace-relative output, default plan.md/plan.html")
+    p.add_argument("--out", default="", help="workspace-relative output, default .programmer-workflow/plans/plan.md or plan.html")
     p.add_argument("--check", action="store_true")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_plan)
@@ -1229,6 +1319,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("prompt-coach", help="inspect a prompt from stdin without storing it")
     add_workspace(p)
+    p.add_argument("--manual", action="store_true", help="inspect any length even when automatic coaching is disabled")
     p.set_defaults(func=cmd_prompt_coach)
 
     p = sub.add_parser("context", help="maintain evidence-bound project summaries")
@@ -1251,6 +1342,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("orchestration", help="validate tickets and coordinate same-file worker locks")
     orchestration_sub = p.add_subparsers(dest="orchestration_action", required=True)
     q = orchestration_sub.add_parser("init")
+    add_workspace(q)
+    q.add_argument("--spec", required=True)
+    q.set_defaults(func=cmd_orchestration)
+    q = orchestration_sub.add_parser("triage", help="record direct/single_delegate/run reasons and actual model fallback")
     add_workspace(q)
     q.add_argument("--spec", required=True)
     q.set_defaults(func=cmd_orchestration)
@@ -1284,6 +1379,61 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--run")
     q.add_argument("--clear", action="store_true", help="remove only this run's stale owner locks; requires --run and leaves run/ticket status unchanged")
     q.set_defaults(func=cmd_orchestration)
+
+    p = sub.add_parser("office", help="diagnose optional Office runtimes and manage hash-safe A-file revisions")
+    office_sub = p.add_subparsers(dest="office_action", required=True)
+    for name in ("doctor", "prepare"):
+        q = office_sub.add_parser(name)
+        add_workspace(q)
+        q.set_defaults(func=cmd_office)
+    q = office_sub.add_parser("begin")
+    add_workspace(q)
+    q.add_argument("--spec", required=True)
+    q.set_defaults(func=cmd_office)
+    q = office_sub.add_parser("finish")
+    add_workspace(q)
+    q.add_argument("--document", required=True)
+    q.add_argument("--spec", required=True)
+    q.set_defaults(func=cmd_office)
+    q = office_sub.add_parser("abort")
+    add_workspace(q)
+    q.add_argument("--document", required=True)
+    q.add_argument("--yes", action="store_true")
+    q.set_defaults(func=cmd_office)
+    q = office_sub.add_parser("status")
+    add_workspace(q)
+    q.add_argument("--document", required=True)
+    q.set_defaults(func=cmd_office)
+
+    p = sub.add_parser("workspace", help="audit and conservatively move known plugin artifacts")
+    workspace_sub = p.add_subparsers(dest="workspace_action", required=True)
+    q = workspace_sub.add_parser("audit")
+    add_workspace(q)
+    q.set_defaults(func=cmd_workspace)
+    q = workspace_sub.add_parser("tidy")
+    add_workspace(q)
+    q.add_argument("--apply", action="store_true")
+    q.add_argument("--yes", action="store_true")
+    q.set_defaults(func=cmd_workspace)
+    q = workspace_sub.add_parser("rollback")
+    add_workspace(q)
+    q.add_argument("--manifest", required=True)
+    q.add_argument("--yes", action="store_true")
+    q.set_defaults(func=cmd_workspace)
+
+    p = sub.add_parser("feedback", help="opt-in structured feedback without raw prompts")
+    feedback_sub = p.add_subparsers(dest="feedback_action", required=True)
+    q = feedback_sub.add_parser("record")
+    add_workspace(q)
+    q.add_argument("--spec", required=True)
+    q.set_defaults(func=cmd_feedback)
+    q = feedback_sub.add_parser("summary")
+    add_workspace(q)
+    q.set_defaults(func=cmd_feedback)
+    q = feedback_sub.add_parser("export")
+    add_workspace(q)
+    q.add_argument("--out")
+    q.set_defaults(func=cmd_feedback)
 
     p = sub.add_parser("migrate-plugin", help="two-stage, host-scoped plugin/runtime data migration")
     mp = p.add_subparsers(dest="migration_action", required=True)

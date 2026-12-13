@@ -131,32 +131,15 @@ def orchestration_route_warnings(config: Any) -> list[str]:
     roles = source.get("agentOrchestrationRoles")
     roles = roles if isinstance(roles, dict) else {}
     warnings: list[str] = []
-    for role in ORCHESTRATION_ROLE_NAMES:
+    for role in ("routine", "complex"):
         route = roles.get(role)
         warnings.extend(route_warnings(source.get("host"), role, route if isinstance(route, dict) else {}))
     return warnings
 
 
 def lead_route_errors(host: Any, roles: Any) -> dict[str, str]:
-    """Strict save-time validation for the Lead preference only.
-
-    Lead still runs on the host's current main model; this catches a route that
-    cannot describe a model at all (provider-only, or an unpaired DSH route) so
-    the settings page can show a field error instead of failing every run init.
-    """
-    route = roles.get("lead") if isinstance(roles, dict) else None
-    if not isinstance(route, dict):
-        return {}
-    provider = str(route.get("provider") or "").strip()
-    model = str(route.get("model") or "").strip()
-    errors: dict[str, str] = {}
-    if provider and not model:
-        errors["agentOrchestrationRoles.lead.provider"] = "lead 填了 provider 时必须同时填 model"
-    if str(host or "").strip().lower() == "dsh" and model and not provider:
-        errors["agentOrchestrationRoles.lead.model"] = (
-            "DSH 下 lead 的 provider 与 model 必须成对填写；留空表示使用宿主当前主模型"
-        )
-    return errors
+    """Legacy Lead fields are inert and never block unrelated settings saves."""
+    return {}
 
 
 def normalize_workflow_mode(value: Any) -> str:
@@ -232,9 +215,9 @@ def global_root() -> Path:
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "workspaceDataDir": ".programmer-workflow",
-    "debugLogDir": "debug-logs",
+    "debugLogDir": ".programmer-workflow/logs",
     "docsDir": "docs",
-    "prototypeFile": "Prototype.html",
+    "prototypeFile": ".programmer-workflow/prototypes/Prototype.html",
     "userMemoryEnabled": True,
     "workspaceMemoryEnabled": True,
     "satisfactionThreshold": 3,
@@ -260,6 +243,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "projectContextAutoUpdate": True,
     "projectContextBootCharBudget": 2500,
     "promptCoachEnabled": False,
+    "memoryNudgeEnabled": True,
+    "workspaceMaintenanceEnabled": True,
+    "workspaceMaintenanceReminderDays": 7,
+    "feedbackEnabled": False,
     "promptCoachCharThreshold": 1000,
     "promptCoachMode": "advise",
 }
@@ -338,7 +325,8 @@ def load_plugin_config(workspace: Path | None = None) -> dict[str, Any]:
         cfg["workflowMode"] = normalize_workflow_mode(data.get("workflowMode"))
         for key in ("userMemoryEnabled", "workspaceMemoryEnabled",
                     "devOnlyAutoInstrument", "docsEnabled", "prototypeEnabled", "promptMigration",
-                    "projectContextEnabled", "projectContextAutoUpdate", "promptCoachEnabled"):
+                    "projectContextEnabled", "projectContextAutoUpdate", "promptCoachEnabled", "memoryNudgeEnabled",
+                    "workspaceMaintenanceEnabled", "feedbackEnabled"):
             if key in data:
                 cfg[key] = _coerce_bool(data[key], bool(DEFAULT_CONFIG[key]))
         cfg["satisfactionThreshold"] = _coerce_int(data.get("satisfactionThreshold"), 3, 1, 10)
@@ -350,6 +338,7 @@ def load_plugin_config(workspace: Path | None = None) -> dict[str, Any]:
             ("memoryBootCharBudget", 500, 50000),
             ("projectContextBootCharBudget", 200, 20000),
             ("promptCoachCharThreshold", 100, 50000),
+            ("workspaceMaintenanceReminderDays", 1, 90),
         ):
             cfg[key] = _coerce_int(data.get(key), int(DEFAULT_CONFIG[key]), low, high)
         mode = str(data.get("agentOrchestrationMode") or "").strip().lower()

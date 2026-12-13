@@ -19,7 +19,7 @@ from typing import Any, Dict, Iterable
 from . import common, hosts
 
 SCHEMA_VERSION = common.SCHEMA_VERSION
-PLUGIN_VERSION = "0.2.1"
+PLUGIN_VERSION = "0.2.2"
 
 # common.DEFAULT_CONFIG is the shared base; the settings page adds the fields
 # the DSH Host plugin already writes so both surfaces keep the same document.
@@ -38,7 +38,8 @@ BOOL_FIELDS = (
     "userMemoryEnabled", "workspaceMemoryEnabled", "devOnlyAutoInstrument",
     "docsEnabled", "prototypeEnabled", "promptMigration", "migrationActionEnabled",
     "screenshotEnabled", "balanceDisplay", "projectContextEnabled",
-    "projectContextAutoUpdate", "promptCoachEnabled",
+    "projectContextAutoUpdate", "promptCoachEnabled", "memoryNudgeEnabled",
+    "workspaceMaintenanceEnabled", "feedbackEnabled",
 )
 INT_LIMITS = {
     "satisfactionThreshold": (1, 10),
@@ -50,6 +51,7 @@ INT_LIMITS = {
     "memoryBootCharBudget": (500, 50000),
     "projectContextBootCharBudget": (200, 20000),
     "promptCoachCharThreshold": (100, 50000),
+    "workspaceMaintenanceReminderDays": (1, 90),
 }
 WORKFLOW_MODES = tuple(common.WORKFLOW_MODES)
 PLAN_FORMATS = ("md", "html")

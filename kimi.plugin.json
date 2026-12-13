@@ -1,11 +1,11 @@
 {
   "name": "programmer-workflow",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Per-host approval-gated memory, plan/full-authority workflow, environment preflight, model-based screenshot recognition, stall escalation, instrumented debugging, offline architecture/feature docs, design prototypes, and separate plugin/runtime migration.",
   "author": {
     "name": "Programmer Workflow Contributors"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "homepage": "http://127.0.0.1:8765/quick?host=kimi",
   "keywords": ["memory", "debugging", "environment", "screenshot", "model-vision", "architecture", "prototype", "workflow", "agent-skills"],
   "skills": "./skills/",

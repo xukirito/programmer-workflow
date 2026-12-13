@@ -21,7 +21,6 @@ from .common import (
     now_iso,
     read_json,
     relative_posix,
-    route_warnings,
     workspace_state,
 )
 
@@ -91,6 +90,183 @@ def _strings(values: Any, limit: int = 40) -> list[str]:
     if not isinstance(values, list):
         raise OrchestrationError("expected an array of strings")
     return [str(value).strip()[:2000] for value in values if str(value).strip()][:limit]
+
+
+def resolve_model_route(workspace: Path, spec: Any) -> dict[str, Any]:
+    """Resolve a host-announced route without inferring the session model from config."""
+    if not isinstance(spec, dict):
+        raise OrchestrationError("route request must be an object")
+    config = load_plugin_config(workspace)
+    host = str(config.get("host") or "")
+    execution_class = str(spec.get("execution_class") or "complex").strip().lower()
+    if execution_class not in ("routine", "complex"):
+        raise OrchestrationError("execution_class must be routine or complex")
+    requested = str(spec.get("requested_model") or "").strip()
+    if requested:
+        execution_class = "complex"
+    current = str(spec.get("current_model") or "").strip() or "current-session"
+    raw_available = spec.get("available_models")
+    if raw_available is not None and not isinstance(raw_available, list):
+        raise OrchestrationError("available_models must be an array when provided")
+    available = [str(item).strip() for item in (raw_available or []) if str(item).strip()]
+    isolation = bool(spec.get("requires_isolation", False))
+    configured = role_route(workspace, execution_class, execution_class)
+    base = {
+        "requested_model": requested,
+        "effective_model": current,
+        "route_source": "current_session",
+        "fallback_reason": "",
+        "model_route": {"provider": "", "model": "", "effort": ""},
+        "use_delegate": isolation,
+    }
+    if host == "kimi":
+        if requested:
+            if requested in available:
+                base.update({
+                    "effective_model": requested,
+                    "route_source": "secondary_model_pool",
+                    "model_route": {"provider": "", "model": requested, "effort": configured.get("effort", "")},
+                    "use_delegate": True,
+                })
+                return base
+            if available:
+                raise OrchestrationError(
+                    f"requested model is not in the secondary_model pool: {requested}; available: {', '.join(available)}"
+                )
+            base.update({
+                "fallback_reason": "requested_route_unconfigured",
+                "use_delegate": isolation,
+                "notice": f"未配置 {requested} 子 Agent 路由，本次使用当前会话模型。",
+            })
+            return base
+        if configured.get("model"):
+            model = configured["model"]
+            if model not in available:
+                detail = f"available: {', '.join(available)}" if available else "no secondary_model pool was announced"
+                raise OrchestrationError(f"configured {execution_class} route is unavailable on Kimi: {model}; {detail}")
+            base.update({
+                "effective_model": model,
+                "route_source": "configured_secondary_model",
+                "model_route": {"provider": "", "model": model, "effort": configured.get("effort", "")},
+                "use_delegate": True,
+            })
+        return base
+    if requested:
+        provider = str(configured.get("provider") or "")
+        if host == "dsh" and not provider:
+            base["fallback_reason"] = "requested_route_unconfigured"
+            base["notice"] = f"未配置 {requested} 子 Agent 路由，本次使用当前会话模型。"
+            return base
+        base.update({
+            "effective_model": requested,
+            "route_source": "explicit_host_route",
+            "model_route": {"provider": provider, "model": requested, "effort": configured.get("effort", "")},
+            "use_delegate": True,
+        })
+    elif configured.get("model"):
+        base.update({
+            "effective_model": configured["model"],
+            "route_source": "configured_host_route",
+            "model_route": {
+                "provider": configured.get("provider", ""),
+                "model": configured["model"],
+                "effort": configured.get("effort", ""),
+            },
+            "use_delegate": True,
+        })
+    return base
+
+
+def triage_task(workspace: Path, spec: Any) -> dict[str, Any]:
+    """Normalize explicit task-shape evidence; no model call or hidden size classifier."""
+    if not isinstance(spec, dict):
+        raise OrchestrationError("triage spec must be an object")
+    goal = str(spec.get("goal") or "").strip()
+    if not goal:
+        raise OrchestrationError("triage goal is required")
+    execution_class = str(spec.get("execution_class") or "routine").strip().lower()
+    if execution_class not in ("routine", "complex"):
+        raise OrchestrationError("execution_class must be routine or complex")
+    tickets = spec.get("tickets") or []
+    if not isinstance(tickets, list):
+        raise OrchestrationError("tickets must be an array")
+    separable = bool(spec.get("separable", False))
+    requested_model = str(spec.get("requested_model") or "").strip()
+    if requested_model:
+        execution_class = "complex"
+    isolation = bool(spec.get("requires_isolation", False))
+    override = str(spec.get("execution_path") or "").strip().lower()
+    if override and override not in ("direct", "single_delegate", "run"):
+        raise OrchestrationError("execution_path must be direct, single_delegate or run")
+    if override == "run" and len(tickets) < 2:
+        raise OrchestrationError("a run needs at least two separable tickets")
+    route = resolve_model_route(workspace, spec)
+    if override:
+        path = override
+    elif requested_model or isolation:
+        path = "single_delegate" if route["use_delegate"] else "direct"
+    elif separable and len(tickets) >= 2:
+        path = "run"
+    else:
+        path = "single_delegate" if route["use_delegate"] else "direct"
+    mode = load_plugin_config(workspace).get("agentOrchestrationMode", "adaptive")
+    if path == "run" and mode == "off":
+        path = "single_delegate" if (requested_model or isolation) and route["use_delegate"] else "direct"
+        route["notice"] = "完整 Agent 编排已关闭；本次不创建 run，需要用户明确开启后才能编排。"
+        route["fallback_reason"] = "orchestration_off"
+        if path == "direct":
+            route.update({
+                "effective_model": str(spec.get("current_model") or "").strip() or "current-session",
+                "route_source": "current_session",
+                "model_route": {"provider": "", "model": "", "effort": ""},
+                "use_delegate": False,
+            })
+    if path == "run":
+        route.update({
+            "effective_model": str(spec.get("current_model") or "").strip() or "current-session",
+            "route_source": "current_session",
+            "model_route": {"provider": "", "model": "", "effort": ""},
+        })
+    reasons = _strings(spec.get("reasons"), 12)
+    if not reasons:
+        reasons = {
+            "direct": ["one task stays with the current agent unless isolation or a configured route is needed"],
+            "single_delegate": ["one bounded delegate is sufficient; no multi-ticket run is required"],
+            "run": ["at least two separable tickets justify coordinated execution and one final review"],
+        }[path]
+    return {
+        "schema": 1,
+        "goal": goal[:4000],
+        "execution_path": path,
+        "execution_class": execution_class,
+        "ticket_count": len(tickets),
+        "separable": separable,
+        "risk_flags": _strings(spec.get("risk_flags"), 20),
+        "reasons": reasons,
+        "uncertainties": _strings(spec.get("uncertainties"), 20),
+        "needs_clarification": bool(spec.get("needs_clarification", False)),
+        **route,
+    }
+
+
+def record_triage(workspace: Path, spec: Any) -> dict[str, Any]:
+    result = triage_task(workspace, spec)
+    result["triage_id"] = new_id("t")
+    result["created_at"] = now_iso()
+    target = workspace_state(workspace) / "triages" / f"{result['triage_id']}.json"
+    atomic_write_json(target, result)
+    from . import feedback
+
+    feedback.record_feedback(workspace, {
+        "execution_path": result["execution_path"],
+        "requested_model": result.get("requested_model"),
+        "effective_model": result.get("effective_model"),
+        "route_source": result.get("route_source"),
+        "fallback_reason": result.get("fallback_reason"),
+        "ticket_count": result.get("ticket_count", 0),
+    })
+    result["path"] = str(target)
+    return result
 
 
 def run_dir(workspace: Path, run_id: str) -> Path:
@@ -185,18 +361,14 @@ def _normalize_ticket(workspace: Path, raw: Any, index: int) -> dict[str, Any]:
 
 
 def lead_preference_route(workspace: Path) -> tuple[dict[str, str], list[str]]:
-    """Snapshot the Lead preference without making it a run precondition."""
-    config = load_plugin_config(workspace)
-    raw = config["agentOrchestrationRoles"]["lead"]
-    route = {
-        field: str(raw.get(field) or "").strip()[:200]
-        for field in ("provider", "model", "effort", "skill")
-    }
-    return route, route_warnings(config.get("host"), "lead", route)
+    """Lead always follows the live host session; saved Lead routes never affect a run."""
+    return {}, []
 
 
 def create_run(workspace: Path, spec: Any) -> dict[str, Any]:
     workspace = workspace.resolve()
+    if load_plugin_config(workspace).get("agentOrchestrationMode", "adaptive") == "off":
+        raise OrchestrationError("agentOrchestrationMode is off; the user must explicitly enable full runs before init")
     if not isinstance(spec, dict):
         raise OrchestrationError("run spec must be an object")
     goal = str(spec.get("goal") or "").strip()
@@ -652,6 +824,18 @@ def record_review(workspace: Path, run_id: str, spec: Any, max_rework: int = 1) 
         "reviewed_at": now_iso(),
     }
     atomic_write_json(run_dir(workspace, run_id) / "review.json", review)
+    from . import feedback
+
+    actual_route = spec.get("model_route") if isinstance(spec.get("model_route"), dict) else {}
+    feedback.record_feedback(workspace, {
+        "execution_path": "run",
+        "effective_model": actual_route.get("model") or "current-session",
+        "route_source": "configured_host_route" if actual_route.get("model") else "current_session",
+        "ticket_count": len(run.get("tickets") or []),
+        "checks_passed": len(run.get("tickets") or []),
+        "rework_count": run.get("rework_count", 0),
+        "review_verdict": verdict,
+    })
     _save_run(workspace, run)
     return review
 

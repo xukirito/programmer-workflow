@@ -6,12 +6,12 @@ Review-first working memory, stall recovery, instrumented debugging, offline arc
 design prototypes for coding agents — portable across DeepSeek Harness, Kimi Code, CodeBuddy, Claude Code,
 Cursor and Codex.
 
-[![version](https://img.shields.io/badge/version-0.2.1--preview-orange)](CHANGELOG.md)
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![version](https://img.shields.io/badge/version-0.2.2--preview-orange)](CHANGELOG.md)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#compatibility)
 
-> **v0.2.1 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
+> **v0.2.2 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
 > Config fields, review contracts and the DSH client bundle may still change. Real-host migration has not
 > been verified by this plugin; see [Compatibility](#compatibility) and [docs/Migration.html](docs/Migration.html).
 
@@ -20,14 +20,17 @@ Cursor and Codex.
 - **Full memory lifecycle** — boot reads only `active`; relevant entries are recalled per task. Explicit
   remember requests, durable decisions, repeated evidence and handoffs create candidates, but inferred habits
   stay `proposed`. Compaction/archive requires review and never happens merely because time passed.
-- **Three agent classes + dynamic experts** — only `lead`, `routine`, and `complex` exist. The leader
-  coordinates requirements and delivery; routine/complex executors may run in parallel and load code,
-  docs, prototype or reviewer Skills per ticket. Legacy five-role routes migrate deterministically;
-  same-file writes keep ordered locking and hash evidence.
+- **Three execution paths + dynamic experts** — `direct` keeps work with the current agent,
+  `single_delegate` uses one bounded subagent, and `run` requires at least two separable tickets. Lead always
+  follows the live session model. Missing routes transparently fall back to that model without pretending a
+  requested model ran; full runs retain same-file locking and one final semantic review.
 - **Incremental project context** — architecture, feature, hardware, protocol, SDK and API summaries carry evidence
   hashes. Boot reads only the short index; verified changes update only affected topics.
-- **Opt-in prompt coaching** — local checks suggest missing request elements; the user rewrites or continues without storing or automatically rewriting the prompt.
-- **Plan / full-authority workflow** — `plan` writes `plan.md` / `plan.html` and waits for your approval;
+- **Opt-in smart prompt coaching** — structured multi-request prompts continue directly; only unclear goals or
+  high-risk boundaries pause. Non-blocking suggestions never stop the task, and manual checks accept any length.
+- **Workspace artifact hygiene** — Source/Runtime/Install separation, dry-run-first `workspace audit/tidy`,
+  hash-checked rollback, and a seven-day reminder only when known artifacts need attention.
+- **Plan / full-authority workflow** — `plan` writes `.programmer-workflow/plans/plan.md` / `plan.html` and waits for your approval;
   `full-authority` skips routine approvals but still confirms destructive operations. This is plugin policy,
   never a replacement for the host's own permissions.
 - **Complete questioning and stall recovery** — complex requirements are clarified in one round with no
@@ -42,10 +45,12 @@ Cursor and Codex.
   opens request details; the card opens official usage and a separate button refreshes. Incremental session-log
   counters contain no prompt/response bodies or credentials and never estimate cost.
 - **Offline docs and prototypes** — `Architecture.html`, `Features.html` and `Prototype.html` are
-  single-file, searchable, reviewable HTML; `localStorage` keeps review state and exports JSON.
+  single-file, searchable, reviewable HTML. Source and engineering documents belong to code skill; docs skill
+  is for Word/Excel/PowerPoint with host backends, an adapted Anthropic backend, and atomic same-A revisions.
 
-Only the Python standard library and a browser are required. No MCP, database, cloud account or third-party
-Python package.
+Only the Python standard library and a browser are required for the core workflow. The optional Office backend
+uses isolated Python/Node packages plus Pandoc, LibreOffice and Poppler; `office prepare` is always dry-run and
+never installs automatically.
 
 ## Compatibility
 
@@ -186,7 +191,7 @@ Talk to the agent; you rarely need commands:
 - “Remember: this project uses pnpm, not npm.” → a proposed memory with evidence; approve it to activate.
 - “Open the Programmer Workflow settings.” → in Kimi/CodeBuddy, runs `/programmer-workflow:settings` and
   prints the local page URL.
-- “Give me a plan first.” → `plan.md` / `plan.html`.
+- “Give me a plan first.” → `.programmer-workflow/plans/plan.md` / `plan.html`.
 - “We tried three times and it still fails.” → stall escalation with concrete options.
 - “Add logs and reproduce the 500.” → instrumented run + `TRIAGE.md`.
 - “Summarize the architecture and features.” → `docs/Architecture.html`, `docs/Features.html`.
@@ -208,8 +213,8 @@ python $CLI migrate-plugin status --host dsh --json
 |---|---|---|
 | Plugin memory/config | `<host-home>/programmer-workflow` | Stage 1 plugin-data migration |
 | Workspace memory | `<workspace>/.programmer-workflow` | No, project data |
-| Debug logs | `<workspace>/debug-logs` | No |
-| Docs/prototypes | `<workspace>/docs`, `<workspace>/Prototype.html` | No |
+| Debug logs | `<workspace>/.programmer-workflow/logs` | No |
+| Docs/prototypes | `<workspace>/docs`, `<workspace>/.programmer-workflow/prototypes` | No |
 | DSH runtime data | `%USERPROFILE%\.dsh` (`DSH_HOME` override) | Stage 2 runtime-data migration |
 
 Everything stays local by default. The repository contains no runtime memory, credentials or logs.
@@ -258,17 +263,40 @@ Tests use temporary homes; they never write into real host memory. Regenerate ge
 
 ## Version and release
 
-- Current: `v0.2.1` preview; **no GitHub Release or tag yet**.
+- Current: `v0.2.2` preview; **no GitHub Release or tag yet**.
 - Changelog: [CHANGELOG.md](CHANGELOG.md).
 - Before a release: all tests green, real-data migration verified, compatibility matrix updated, no personal
   paths or credentials in the tree.
 - Report issues with host/version, command, and redacted logs. Never upload memory files or credentials.
 
-## Tips
+## Usage scenario invitation
 
-- Hope everyone can communicate more and provide suggestions. You can also upload bug fixes or submit your modifications on your own
-- This plugin will continuously update the adaptation of the agents I have used in the future, and it will continue to be updated. You (experts) can also update new adaptation agents
+I would genuinely like to understand how this plugin is used in practice so that real scenarios can guide future development. If you are willing to share, please describe your industry, typical tasks and outcomes in [GitHub Discussions](https://github.com/xukirito/programmer-workflow/discussions), or use the [two-minute scenario template](https://github.com/xukirito/programmer-workflow/issues/new?template=usage-scenario.md).
+
+The template asks only for your field, main features used, one concrete example and possible improvements. Every field is optional. **Sharing is entirely voluntary and never affects your Apache-2.0 rights.**
+
+## Community cases
+
+With the contributor's permission, selected stories may be added to [Community Cases](docs/Community-Cases.md). Nothing is published until the contributor approves the final text, attribution and redaction. Anonymous cases are welcome, and contributors may request edits or removal. This is intended to give contributors visibility and show practical value to newcomers, not to turn feedback into an obligation.
+
+## Open source and commercial use
+
+The project root license is [Apache-2.0](LICENSE). Subject to its terms, you may:
+
+- use the plugin personally, within a team or in commercial projects;
+- modify, copy and distribute it, including closed-source derivative distributions;
+- include it in a larger system without being required to publish your independent source code.
+
+Typical distribution obligations include providing Apache-2.0, retaining applicable copyright and `NOTICE` notices, and marking modified files. Apache-2.0 includes a patent grant and liability limitations but does not grant trademark rights to project names or logos. Third-party content, including adapted Anthropic document Skills, remains subject to its own licenses and notices.
+
+This readable summary does not replace the [full license](LICENSE) or constitute legal advice. Review your distribution model, third-party components and organizational policies before commercial or production deployment.
+
+## AI assistance and usage disclaimer
+
+The project author provides the feature ideas, requirements and selected design decisions. AI assistance is used in architecture discussions, code, documentation, tests and suggested changes. AI-assisted output can contain errors or omissions; automated tests and semantic reviews cannot guarantee suitability for every environment. Independently review and verify changes, and keep appropriate backups, before production or commercial use, migration, privilege escalation or processing sensitive data.
+
+See [AI-DISCLAIMER.md](AI-DISCLAIMER.md) for the full notice. It does not reduce Apache-2.0 rights or impose an additional usage restriction.
 
 ## License
 
-[MIT](LICENSE) © 2026 Workflow Companion Contributors
+[Apache-2.0](LICENSE) © 2026 Workflow Companion Contributors. See [NOTICE](NOTICE) and `skills/programmer-docs-editor/NOTICE.md` for third-party notices.

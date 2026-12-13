@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
 
     const ENTRY_ID = 'programmer-workflow'
     const ROLE_NAMES = ['lead', 'routine', 'complex']
+    const EDITABLE_ROLE_NAMES = ['routine', 'complex']
     const ROUTE_FIELDS = ['provider', 'model', 'effort']
     const DEFAULT_SKILLS = {
       code: 'programmer-code-editor', docs: 'programmer-docs-editor',
@@ -38,9 +39,9 @@ window.__ModuleLoader__.load({
 
     const DEFAULTS = {
       workspaceDataDir: '.programmer-workflow',
-      debugLogDir: 'debug-logs',
+      debugLogDir: '.programmer-workflow/logs',
       docsDir: 'docs',
-      prototypeFile: 'Prototype.html',
+      prototypeFile: '.programmer-workflow/prototypes/Prototype.html',
       userMemoryEnabled: true,
       workspaceMemoryEnabled: true,
       satisfactionThreshold: 3,
@@ -72,6 +73,10 @@ window.__ModuleLoader__.load({
       projectContextAutoUpdate: true,
       projectContextBootCharBudget: 2500,
       promptCoachEnabled: false,
+      memoryNudgeEnabled: true,
+      workspaceMaintenanceEnabled: true,
+      workspaceMaintenanceReminderDays: 7,
+      feedbackEnabled: false,
       promptCoachCharThreshold: 1000,
       promptCoachMode: 'advise',
     }
@@ -468,9 +473,18 @@ window.__ModuleLoader__.load({
           h('p', { className: 'pwf-desc' }, '这些文件保存在当前项目中，只需填写项目内的相对路径。'),
           h('div', { className: 'pwf-grid is-two' }, [
             h(Field, { key: 'ws', id: 'pwf-ws', label: '记忆与扫描目录', hint: '默认 .programmer-workflow' }, h('input', { id: 'pwf-ws', className: 'pwf-input', value: value('workspaceDataDir'), disabled: busy, onChange: function (e) { setValue('workspaceDataDir', e.target.value) } })),
-            h(Field, { key: 'dbg', id: 'pwf-dbg', label: '调试日志目录', hint: '默认 debug-logs' }, h('input', { id: 'pwf-dbg', className: 'pwf-input', value: value('debugLogDir'), disabled: busy, onChange: function (e) { setValue('debugLogDir', e.target.value) } })),
-            h(Field, { key: 'docs', id: 'pwf-docs', label: '工程文档目录', hint: '工程文档默认保存到 docs' }, h('input', { id: 'pwf-docs', className: 'pwf-input', value: value('docsDir'), disabled: busy, onChange: function (e) { setValue('docsDir', e.target.value) } })),
-            h(Field, { key: 'proto', id: 'pwf-proto', label: '界面原型文件名', hint: '界面原型默认保存为 Prototype.html' }, h('input', { id: 'pwf-proto', className: 'pwf-input', value: value('prototypeFile'), disabled: busy, onChange: function (e) { setValue('prototypeFile', e.target.value) } })),
+            h(Field, { key: 'dbg', id: 'pwf-dbg', label: '调试日志目录', hint: '默认 .programmer-workflow/logs' }, h('input', { id: 'pwf-dbg', className: 'pwf-input', value: value('debugLogDir'), disabled: busy, onChange: function (e) { setValue('debugLogDir', e.target.value) } })),
+            h(Field, { key: 'docs', id: 'pwf-docs', label: '工程文档目录', hint: '工程文档默认保存到 docs；Office 文档由 docs skill 处理' }, h('input', { id: 'pwf-docs', className: 'pwf-input', value: value('docsDir'), disabled: busy, onChange: function (e) { setValue('docsDir', e.target.value) } })),
+            h(Field, { key: 'proto', id: 'pwf-proto', label: '界面原型文件名', hint: '默认 .programmer-workflow/prototypes/Prototype.html' }, h('input', { id: 'pwf-proto', className: 'pwf-input', value: value('prototypeFile'), disabled: busy, onChange: function (e) { setValue('prototypeFile', e.target.value) } })),
+            h(Field, { key: 'reminder', id: 'pwf-reminder-days', label: '整理提醒周期（天）', hint: '1–90，默认 7 天；只有发现可整理项才提醒。' }, h('input', { id: 'pwf-reminder-days', type: 'number', min: 1, max: 90, className: 'pwf-input', value: value('workspaceMaintenanceReminderDays'), disabled: busy, onChange: function (e) { setValue('workspaceMaintenanceReminderDays', Number(e.target.value)) } })),
+          ]),
+          h('div', { className: 'pwf-row' }, [
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '工作区整理提醒'), h('span', null, 'audit/tidy 默认 dry-run，只移动已知插件产物，不自动删除。')]),
+            h(Switch, { key: 's', label: '工作区整理提醒', checked: !!value('workspaceMaintenanceEnabled'), disabled: busy, onChange: function (v) { setValue('workspaceMaintenanceEnabled', v) } }),
+          ]),
+          h('div', { className: 'pwf-row' }, [
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '本地结构化使用反馈'), h('span', null, '默认关闭；不保存 prompt、命令参数或完整路径。')]),
+            h(Switch, { key: 's', label: '本地结构化使用反馈', checked: !!value('feedbackEnabled'), disabled: busy, onChange: function (v) { setValue('feedbackEnabled', v) } }),
           ]),
         ]),
 
@@ -485,6 +499,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pwf-row', key: 'w' }, [
               h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '启动时加载工作区记忆'), h('span', null, '新会话开始时，读取当前项目的记忆，不影响其他项目。')]),
               h(Switch, { key: 's', label: '启动时加载工作区记忆', checked: !!value('workspaceMemoryEnabled'), disabled: busy, onChange: function (v) { setValue('workspaceMemoryEnabled', v) } }),
+            ]),
+            h('div', { className: 'pwf-row', key: 'nudge' }, [
+              h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '记忆候选提醒'), h('span', null, '明确记住或持久纠正时提醒协议；推断只 proposed，不保存原文。')]),
+              h(Switch, { key: 's', label: '记忆候选提醒', checked: value('memoryNudgeEnabled') !== false, disabled: busy, onChange: function (v) { setValue('memoryNudgeEnabled', v) } }),
             ]),
           ]),
           host === 'dsh' || host === 'kimi' ? h(Field, { key: 'memoryBudget', id: 'pwf-memory-budget', label: '启动记忆字符预算', hint: '两级 active 记忆合计；core 条目优先，超出时只报告并等待审核整理。' }, h('input', { id: 'pwf-memory-budget', type: 'number', min: 500, max: 50000, className: 'pwf-input', value: value('memoryBootCharBudget'), disabled: busy, onChange: function (e) { setValue('memoryBootCharBudget', Number(e.target.value)) } })) : null,
@@ -516,10 +534,10 @@ window.__ModuleLoader__.load({
 
         host === 'dsh' || host === 'kimi' ? h('section', { key: 'experts', className: 'pwf-card' }, [
           h('h2', null, 'Agent 编排与专家模型'),
-          h('p', { className: 'pwf-desc' }, 'Agent 只有 leader、routine、complex 三类；code/docs/prototype/reviewer 是工单加载的专家 Skill。Kimi 填 secondary_model 池 alias；DSH 填允许列表中的 provider + model。leader 是主会话偏好，routine/complex 决定执行模型，复杂升级仍使用 complex 路由。'),
+          h('p', { className: 'pwf-desc' }, 'direct 保持当前 Agent，single_delegate 只派一个有界子 Agent，run 用于至少两个可分离工单。code 负责源码和工程文档，docs 只负责 Office 文档；code/docs/prototype/reviewer 按工单加载。Lead 固定跟随当前会话模型。'),
           h('button', { type: 'button', className: 'pwf-btn pwf-model-guide', onClick: function () { window.location.assign('/programmer-workflow/model-guide?host=' + host) } }, '模型名称对照表 ↗'),
           h('div', { className: 'pwf-row' }, [
-            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '启用 Agent 编排'), h('span', null, '默认自适应：开启后复杂且可分离的任务才拆给专家，隔离上下文、同文件锁和证据评审更可靠，但模型调用、时延和 token 成本更高；简单任务仍直接处理。关闭后遇到复杂需求只提示可开启及优缺点，不会静默开启。')]),
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '启用 Agent 编排'), h('span', null, '至少两个可分离工单才创建 run；简单任务仍直接处理。关闭后不创建完整 run，单条分析仍可 direct 或按显式请求 single_delegate，不会静默开启多 Agent 编排。隔离、锁和评审更可靠，但模型调用、时延与 token 成本更高。')]),
             h(Switch, { key: 's', label: '启用 Agent 编排', checked: value('agentOrchestrationMode') !== 'off', disabled: busy, onChange: function (v) { setValue('agentOrchestrationMode', v ? 'adaptive' : 'off') } }),
           ]),
           h('div', { className: 'pwf-grid is-two' }, [
@@ -531,7 +549,7 @@ window.__ModuleLoader__.load({
             h(Field, { key: 'mw', id: 'pwf-max-workers', label: '最大并行 Worker', hint: '1–8；同一文件仍按队列和互斥锁串行。' }, h('input', { id: 'pwf-max-workers', type: 'number', min: 1, max: 8, className: 'pwf-input', value: value('agentOrchestrationMaxWorkers'), disabled: busy, onChange: function (e) { setValue('agentOrchestrationMaxWorkers', Number(e.target.value)) } })),
             h(Field, { key: 'mr', id: 'pwf-max-rework', label: '每工单最大返工轮数', hint: '0–3；达到上限后交给用户，不无限重试。' }, h('input', { id: 'pwf-max-rework', type: 'number', min: 0, max: 3, className: 'pwf-input', value: value('agentOrchestrationMaxReworkRounds'), disabled: busy, onChange: function (e) { setValue('agentOrchestrationMaxReworkRounds', Number(e.target.value)) } })),
           ]),
-          ...ROLE_NAMES.map(function (role) {
+          ...EDITABLE_ROLE_NAMES.map(function (role) {
             const route = value('agentOrchestrationRoles')[role]
             return h('div', { key: role, className: 'pwf-stage' }, [
               h('h3', { key: 'title' }, ROLE_LABELS[role] || role),
@@ -546,7 +564,7 @@ window.__ModuleLoader__.load({
               })),
             ])
           }),
-          h('p', { className: 'pwf-help' }, '普通与复杂执行可并行，同文件 Worker 经过队列、互斥锁和哈希校验。leader 填错只警告，不阻断初始化；其他显式路由无效会报错。评审也是 complex 执行实例加载 programmer-reviewer，不再是独立 Agent 分类。'),
+          h('p', { className: 'pwf-help' }, 'Kimi 未配置请求路由时透明回退当前会话，不读取 default_model 冒充请求模型；已配置但无效的路由会报错。同文件 Worker 经过队列、互斥锁和哈希校验。评审是 complex 执行实例加载 programmer-reviewer。'),
         ]) : null,
 
         host === 'dsh' || host === 'kimi' ? h('section', { key: 'context', className: 'pwf-card' }, [
@@ -561,7 +579,7 @@ window.__ModuleLoader__.load({
           ]),
           h(Field, { key: 'cb', id: 'pwf-context-budget', label: '工程索引启动字符预算' }, h('input', { id: 'pwf-context-budget', type: 'number', min: 200, max: 20000, className: 'pwf-input', value: value('projectContextBootCharBudget'), disabled: busy, onChange: function (e) { setValue('projectContextBootCharBudget', Number(e.target.value)) } })),
           h('div', { className: 'pwf-row', key: 'coach' }, [
-            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '长输入话术提示'), h('span', null, '本地检查缺失要素，先让你自行修改或按原文继续；不自动改写、不保存原文。')]),
+            h('div', { key: 't', className: 'pwf-rowtext' }, [h('b', null, '智能长输入提示'), h('span', null, '结构完整的多需求长文直接执行；非阻塞建议继续任务，不自动改写或保存原文。')]),
             h(Switch, { key: 's', label: '长输入话术提示', checked: !!value('promptCoachEnabled'), disabled: busy, onChange: function (v) { setValue('promptCoachEnabled', v) } }),
           ]),
           h(Field, { key: 'pt', id: 'pwf-prompt-threshold', label: '话术检查字符阈值', hint: '达到阈值才检查；结构完整的长输入不会被打断。' }, h('input', { id: 'pwf-prompt-threshold', type: 'number', min: 100, max: 50000, className: 'pwf-input', value: value('promptCoachCharThreshold'), disabled: busy, onChange: function (e) { setValue('promptCoachCharThreshold', Number(e.target.value)) } })),
@@ -577,7 +595,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pwf-rowtext', key: 'p' }, [h('b', null, '生成 UI 界面原型'), h('span', null, '设计或调整界面时，先生成可预览的 Prototype.html，方便比较方案、查看不同屏幕尺寸并标注修改意见；不会直接改动项目界面。')]),
             h(Switch, { key: 's', label: '生成 UI 界面原型', checked: !!value('prototypeEnabled'), disabled: busy, onChange: function (v) { setValue('prototypeEnabled', v) } }),
           ]),
-          h('p', { className: 'pwf-help' }, '原型用于界面设计与评审，不会生成或修改项目的最终界面代码。'),
+          h('p', { className: 'pwf-help' }, '原型用于界面设计与评审。Word/Excel/PowerPoint 使用独立 docs Skill 和 office doctor；可选依赖只显示 dry-run，未经批准不安装。'),
         ]),
 
         h('section', { key: 'tools', className: 'pwf-card' }, [

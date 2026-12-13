@@ -33,16 +33,22 @@
           <tbody>
             <tr><td>K3.1 Pro</td><td><code>k3.1-pro</code></td><td><code>kimi-code/k3.1-pro</code></td><td>complex、架构与最终评审</td></tr>
             <tr><td>K3.1 Pro Highspeed</td><td><code>k3.1-pro-highspeed</code></td><td><code>kimi-code/k3.1-pro-highspeed</code></td><td>高响应速度的复杂任务，额度消耗更高</td></tr>
-            <tr><td>K3</td><td><code>k3</code></td><td><code>kimi-code/k3</code></td><td>复杂实现、分析和多轮任务</td></tr>
-            <tr><td>K3（256K 上下文版）</td><td><code>k3-256k</code></td><td><code>kimi-code/k3-256k</code>（若 <code>[models]</code> 中存在）</td><td>上下文较小的复杂任务</td></tr>
             <tr><td>K2.8 Preview</td><td><code>kimi-for-coding</code></td><td><code>kimi-code/kimi-for-coding</code></td><td>routine、日常功能开发</td></tr>
             <tr><td>K2.7 Code Highspeed</td><td><code>kimi-for-coding-highspeed</code></td><td><code>kimi-code/kimi-for-coding-highspeed</code></td><td>routine、低延迟小修改；仅 Thinking ON</td></tr>
           </tbody>
         </table>
       </div>
       <article class="mg-note">
+        <h3>K3 系列退役</h3>
+        <p><code>k3</code> 与 <code>k3-256k</code> 将于 <strong>2026-12-18</strong> 从 Kimi Code Plan 退役，本表已提前移除。旧配置请切换到 K3.1 Pro（<code>k3.1-pro</code>）或其他仍受支持的模型。</p>
+      </article>
+      <article class="mg-note">
         <h3>不能直接照填的名称</h3>
         <p><code>kimi k3.1pro</code>、<code>kimi k2.8 preview</code> 这类展示文本不是稳定的 alias。应改成对应 <code>[models]</code> 键名，并加入子 Agent 池。另一个 <code>kimi-k3.1-pro</code> 写法未出现在当前 Kimi Code 官方模型表中，本页不采用。</p>
+      </article>
+      <article class="mg-note">
+        <h3>当前会话与请求模型</h3>
+        <p>Lead 固定跟随当前会话模型，不读取 <code>default_model</code> 猜测。用户请求的 alias 在 secondary pool 中时才派对应子 Agent；未配置 pool 时透明回退当前会话，并标记 <code>route_source=current_session</code> / <code>fallback_reason=requested_route_unconfigured</code>，不得声称已使用请求模型。</p>
       </article>
       <h3>池配置示例</h3>
       <pre><code>[secondary_model]
@@ -63,7 +69,7 @@ default_model = "kimi-code/k3.1-pro"
           <tbody>
             <tr><td>DeepSeek 官方 API</td><td><code>deepseek-official</code></td><td><code>deepseek-flash</code></td><td>routine/complex 均可，effort 按任务选择</td></tr>
             <tr><td>DSH 登录账号路由</td><td><code>deepseek-account</code></td><td><code>deepseek-flash</code></td><td>仅在允许列表包含该路由时使用</td></tr>
-            <tr><td>leader</td><td>通常留空</td><td>通常留空</td><td>使用当前主会话模型，不自动切换</td></tr>
+            <tr><td>leader</td><td>不参与运行路由</td><td>当前会话模型</td><td>固定跟随主会话；保存的 lead 配置被忽略</td></tr>
             <tr><td>routine</td><td>与 model 成对填写</td><td>以允许列表为准</td><td>清晰低耦合任务，可选较低成本/延迟</td></tr>
             <tr><td>complex / 最终评审</td><td>与 model 成对填写</td><td>以允许列表为准</td><td>选择更强的推理模型和 effort</td></tr>
           </tbody>

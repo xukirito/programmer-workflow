@@ -154,6 +154,10 @@ class ConfigTests(SettingsTestBase):
         self.assertEqual(cfg["agentOrchestrationSkills"]["docs"], "programmer-docs-editor")
         self.assertEqual(cfg["agentOrchestrationSkills"]["reviewer"], "programmer-reviewer")
         self.assertFalse(cfg["promptCoachEnabled"])
+        self.assertTrue(cfg["memoryNudgeEnabled"])
+        self.assertTrue(cfg["workspaceMaintenanceEnabled"])
+        self.assertEqual(cfg["workspaceMaintenanceReminderDays"], 7)
+        self.assertFalse(cfg["feedbackEnabled"])
         self.assertTrue(cfg["projectContextEnabled"])
 
     def test_partial_save_merges_and_cli_reads_it(self) -> None:
@@ -229,7 +233,6 @@ class ConfigTests(SettingsTestBase):
             ({"memoryBootCharBudget": 100}, "memoryBootCharBudget"),
             ({"promptCoachCharThreshold": 10}, "promptCoachCharThreshold"),
             ({"agentOrchestrationRoles": {"unknown": {}}}, "agentOrchestrationRoles"),
-            ({"agentOrchestrationRoles": {"lead": {"provider": "p", "model": "", "effort": "", "skill": ""}}}, "agentOrchestrationRoles.lead.provider"),
             ({"language": ""}, "language"),
             ({"language": "x" * 21}, "language"),
             ({"migrationTarget": "relative\\target"}, "migrationTarget"),
@@ -260,32 +263,21 @@ class ConfigTests(SettingsTestBase):
         self.assertEqual(cfg["pluginMigrationTargetRoot"], "")
         self.assertEqual(cfg["runtimeMigrationTargetRoot"], "E:\\Target Root")
 
-    def test_lead_route_save_validation_is_host_aware(self) -> None:
-        dsh_config = configlib.config_path("dsh")
-        with self.assertRaises(configlib.ConfigValidationError) as caught:
-            configlib.save("dsh", {
-                "agentOrchestrationRoles": {
-                    "lead": {"provider": "", "model": "lead-model", "effort": "", "skill": ""},
-                },
-            })
-        self.assertIn("agentOrchestrationRoles.lead.model", caught.exception.errors)
-        self.assertFalse(dsh_config.exists(), "a rejected save must not create config.json")
-        # Kimi selects a secondary_model alias only; model without provider is valid.
-        configlib.save("kimi", {
-            "agentOrchestrationRoles": {
-                "lead": {"provider": "", "model": "lead-alias", "effort": "", "skill": ""},
-            },
-        })
-        self.assertEqual(configlib.read("kimi")["agentOrchestrationRoles"]["lead"]["model"], "lead-alias")
-        # A paired DSH Lead preference saves and is snapshotted as a preference.
+    def test_legacy_lead_fields_never_block_settings_saves(self) -> None:
         configlib.save("dsh", {
             "agentOrchestrationRoles": {
-                "lead": {"provider": "pref-provider", "model": "lead-model", "effort": "high", "skill": ""},
+                "lead": {"provider": "", "model": "lead-model", "effort": "", "skill": ""},
             },
         })
-        self.assertEqual(
-            configlib.read("dsh")["agentOrchestrationRoles"]["lead"]["provider"], "pref-provider"
-        )
+        self.assertEqual(configlib.read("dsh")["agentOrchestrationRoles"]["lead"]["model"], "lead-model")
+        configlib.save("kimi", {
+            "agentOrchestrationRoles": {
+                "lead": {"provider": "legacy-provider", "model": "", "effort": "", "skill": ""},
+            },
+        })
+        self.assertEqual(configlib.read("kimi")["agentOrchestrationRoles"]["lead"]["provider"], "legacy-provider")
+        configlib.save("dsh", {"workflowMode": "full-authority"})
+        self.assertEqual(configlib.read("dsh")["workflowMode"], "full-authority")
 
     def test_integer_boundaries_are_savable(self) -> None:
         cases = [
@@ -331,8 +323,7 @@ class ConfigTests(SettingsTestBase):
         self.assertEqual(boot["orchestration"]["maxWorkers"], 8)
         self.assertTrue(boot["orchestration"]["leadUsesHostModel"])
         self.assertEqual(boot["orchestration"]["warnings"], [])
-        # A config edited outside the strict settings surface must still warn,
-        # not crash boot or block orchestration initialization.
+        # Lead is always ignored at runtime, even if an external edit leaves an invalid pair.
         document = json.loads(configlib.config_path("dsh").read_text(encoding="utf-8"))
         document["agentOrchestrationRoles"]["lead"]["provider"] = ""
         configlib.config_path("dsh").write_text(json.dumps(document), encoding="utf-8")
@@ -346,10 +337,7 @@ class ConfigTests(SettingsTestBase):
         )
         self.assertEqual(output.returncode, 0, output.stderr)
         boot = json.loads(output.stdout)
-        self.assertEqual(
-            boot["orchestration"]["warnings"],
-            ["role lead: DSH provider/model must be paired"],
-        )
+        self.assertEqual(boot["orchestration"]["warnings"], [])
 
     def test_unknown_fields_from_a_newer_surface_are_preserved(self) -> None:
         path = configlib.config_path("kimi")

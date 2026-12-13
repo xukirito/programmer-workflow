@@ -1,7 +1,32 @@
 # Changelog
 
-All notable changes to Programmer Workflow. The project is in **v0.2.1 preview** and has **no GitHub
+All notable changes to Programmer Workflow. The project is in **v0.2.2 preview** and has **no GitHub
 Release or tag yet**; entries below describe the source tree, not a published binary.
+
+## [0.2.2] - 2026-12-13 (preview, source only, unpublished)
+
+### Changed
+
+- Added auditable `direct` / `single_delegate` / `run` triage. Single-task explicit model requests no longer
+  require a multi-ticket run; Lead always follows the live session and unconfigured routes transparently fall
+  back to it without reading `default_model` as the current model.
+- Engineering Markdown and Architecture/Features moved into `programmer-code-editor`; `programmer-docs-editor`
+  is reserved for Word/Excel/PowerPoint ahead of the phase-two Office backend port.
+- Added deterministic memory-protocol nudges and high-confidence prompt coaching. Non-blocking prompt suggestions
+  no longer interrupt the task, and manual coaching works at any length without storing the prompt.
+- Added CMake-style source/runtime/install layout, dry-run-first `workspace audit/tidy`, hash-checked rollback,
+  periodic maintenance notices, and opt-in structured feedback with unknown token usage kept explicit.
+- Reduced duplicated session-start instructions and moved general maintainability guidance behind an explicit
+  refactor/design trigger; core minimal-diff, contract and regression rules always apply.
+- Added the phase-two Office backend: adapted Anthropic DOCX/XLSX/PPTX Skills with retained Apache-2.0
+  notices, explicit `office doctor` and dry-run-only preparation, and an A-file state machine that rereads
+  current output, edits hidden work, detects concurrent changes, preserves macros and atomically updates A.
+- Removed retiring K3/K3-256K aliases from the model guide ahead of their 2026-12-18 retirement.
+- Translated all ported DOCX/XLSX/PPTX Skill descriptions and explanatory bodies into Chinese without reducing
+  their format, layout, formula or QA rules; added Chinese-first manifest checks for every Skill.
+- Standardized the root project and manifests on Apache-2.0, expanded commercial-use guidance, added voluntary
+  scenario invitations with a two-minute template and consent-gated community cases, and added bilingual
+  AI-assisted development disclaimers.
 
 ## [0.2.1] - 2026-12-06 (preview, source only, unpublished)
 
