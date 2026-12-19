@@ -30,6 +30,20 @@ def _root_hash() -> str:
     return hashlib.sha256(logical.encode("utf-8")).hexdigest()
 
 
+def _schema_fingerprint() -> str:
+    companion = _companion()
+    if companion is None:
+        return ""
+    scripts = str(companion.parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    try:
+        from lib.config import config_schema_fingerprint
+        return config_schema_fingerprint()
+    except (ImportError, OSError, ValueError):
+        return ""
+
+
 def _health(port: int) -> Optional[Dict[str, Any]]:
     connection = http.client.HTTPConnection(HOST, port, timeout=0.5)
     try:
@@ -45,6 +59,7 @@ def _health(port: int) -> Optional[Dict[str, Any]]:
             "apiVersion": API_VERSION,
             "host": "kimi",
             "configRootHash": _root_hash(),
+            "configSchema": _schema_fingerprint(),
         }
         if all(payload.get(key) == value for key, value in expected.items()):
             return payload

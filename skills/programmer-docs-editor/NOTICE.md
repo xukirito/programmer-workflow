@@ -12,6 +12,7 @@ Local modifications:
 - Relocated the three self-contained Skills under `programmer-docs-editor/formats/` and translated all explanatory Skill bodies into Chinese while preserving code, commands and format identifiers.
 - Replaced assumptions that packages are preinstalled or may be installed automatically with explicit `office doctor` and user-approved preparation.
 - Added host/backend routing, workspace path boundaries, dependency preparation plans, and the A-file revision state machine in the parent Skill and Programmer Workflow CLI.
+- Added baseline backups, concurrent-hash checks, and Python 3.10+ runtime disclosure; packed merge/comment/add-slide and validator auto-repair now require explicit output instead of implicit in-place overwrite.
 - Kept format-specific scripts, schemas, validation guidance, and their original license files alongside the adapted instructions.
 
 These files are third-party optional Office runtime support. The core Programmer Workflow CLI and memory/orchestration paths remain Python-standard-library only.

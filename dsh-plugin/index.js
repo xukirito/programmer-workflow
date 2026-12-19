@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { UsageAggregator } from './usage.js'
 
 const ENTRY_ID = 'programmer-workflow'
-const VERSION = '0.2.2'
+const VERSION = '0.2.3'
 // Public defaults are empty: the settings page asks the user for a target.
 // A machine-specific default must never ship, or a fresh install points at
 // a drive/path that only the original author has.

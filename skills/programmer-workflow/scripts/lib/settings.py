@@ -689,6 +689,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
             "application": SKILL_NAME,
             "apiVersion": API_VERSION,
             "version": configlib.PLUGIN_VERSION,
+            "configSchema": configlib.config_schema_fingerprint(),
             "host": self.server.host_id,
             "configRootHash": config_root_fingerprint(self.server.host_id),
             "instanceId": self.server.instance_id,
@@ -764,7 +765,7 @@ def serve(host: str, workspace: Path | str, port: int = 0, open_browser: bool = 
     common.atomic_write_json(endpoint_path(server.host_id), {
         "application": SKILL_NAME,
         "apiVersion": API_VERSION,
-        "host": server.host_id,
+        "configSchema": configlib.config_schema_fingerprint(),
         "port": server.server_address[1],
         "configRootHash": config_root_fingerprint(server.host_id),
         "instanceId": server.instance_id,

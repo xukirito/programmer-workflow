@@ -6,12 +6,12 @@ Review-first working memory, stall recovery, instrumented debugging, offline arc
 design prototypes for coding agents — portable across DeepSeek Harness, Kimi Code, CodeBuddy, Claude Code,
 Cursor and Codex.
 
-[![version](https://img.shields.io/badge/version-0.2.2--preview-orange)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.2.3--preview-orange)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#compatibility)
 
-> **v0.2.2 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
+> **v0.2.3 preview.** DSH installs from the GitHub root package; Kimi uses the official `/plugins install`.
 > Config fields, review contracts and the DSH client bundle may still change. Real-host migration has not
 > been verified by this plugin; see [Compatibility](#compatibility) and [docs/Migration.html](docs/Migration.html).
 
@@ -24,6 +24,9 @@ Cursor and Codex.
   `single_delegate` uses one bounded subagent, and `run` requires at least two separable tickets. Lead always
   follows the live session model. Missing routes transparently fall back to that model without pretending a
   requested model ran; full runs retain same-file locking and one final semantic review.
+- **Engineering constraints stay explicit** — all code tasks preserve skeleton boundaries, contracts, dependencies,
+  state invariants, resource ownership and verification. Explicit design work or triage `design_signals` adds
+  `maintainability.md`; progressive disclosure never removes those constraints.
 - **Incremental project context** — architecture, feature, hardware, protocol, SDK and API summaries carry evidence
   hashes. Boot reads only the short index; verified changes update only affected topics.
 - **Opt-in smart prompt coaching** — structured multi-request prompts continue directly; only unclear goals or
@@ -60,7 +63,7 @@ run against real host data. This repository never turns “a script exists” in
 | Host | Install entry | Default plugin data root | Settings UI | Runtime-data migration | Verification |
 |---|---|---|---|---|---|
 | **DeepSeek Harness** | `dsh plugin --profile web add github:xukirito/programmer-workflow` (or root `add .`) | `<DSH_HOME>/programmer-workflow` (`~/.dsh/...`) | Yes (Settings → Programmer Workflow) | Built-in migrate + rollback (stage 2) | Root-package install applied; temp-dir/contract tests; real migration not verified |
-| **Kimi Code** | `/plugins install` or `install.ps1 -Targets kimi` | `<KIMI_HOME>/programmer-workflow` (`~/.kimi-code/...`) | Yes (plugin homepage quick link / `/programmer-workflow:settings`) | Needs a user-supplied migrate + rollback tool pair | Local server + Chromium E2E; real Kimi session not verified |
+| **Kimi Code** | `/plugins install` or `install.ps1 -Targets kimi` | `<KIMI_HOME>/programmer-workflow` (`~/.kimi-code/...`) | Yes (command/launcher opens the local page) | Needs a user-supplied migrate + rollback tool pair | Local server + Chromium E2E; real Kimi session not verified |
 | **CodeBuddy** | project `.codebuddy/skills` + `CODEBUDDY.md` | `<CODEBUDDY_HOME>/programmer-workflow` | Local page switch (`--host codebuddy`) | **Not adapted** | Installer/manifest tests; end-to-end not verified |
 | **Claude Code** | `install.ps1 -Targets claude` / `.claude-plugin` | `~/.claude/programmer-workflow` | No | **Not adapted** | Manifest/install tests; marketplace flow not verified |
 | **Cursor** | `install.ps1 -Targets cursor` | `~/.cursor/programmer-workflow` | No | **Not adapted** | Install-path/skill tests |
@@ -263,7 +266,7 @@ Tests use temporary homes; they never write into real host memory. Regenerate ge
 
 ## Version and release
 
-- Current: `v0.2.2` preview; **no GitHub Release or tag yet**.
+- Current: `v0.2.3` preview; **no GitHub Release or tag yet**.
 - Changelog: [CHANGELOG.md](CHANGELOG.md).
 - Before a release: all tests green, real-data migration verified, compatibility matrix updated, no personal
   paths or credentials in the tree.

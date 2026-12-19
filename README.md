@@ -8,12 +8,12 @@
 Agent Skill / Plugin：记忆审批、Plan / Full authority、卡壳升级、带日志的调试闭环、离线工程文档
 和设计原型。
 
-[![version](https://img.shields.io/badge/version-0.2.2--preview-orange)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.2.3--preview-orange)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.8%2B-blue)](skills/programmer-workflow/scripts/companion.py)
 [![hosts](https://img.shields.io/badge/hosts-DSH%20%7C%20Kimi%20%7C%20CodeBuddy%20%7C%20Claude%20%7C%20Cursor%20%7C%20Codex-informational)](#适配情况)
 
-> **当前是 v0.2.2 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.2.md](docs/Release-Notes-0.2.2.md)。
+> **当前是 v0.2.3 测试版。** DSH 可直接从 GitHub 根目录安装；Kimi 使用官方 `/plugins install`。本次更新内容（中文）见 [docs/Release-Notes-0.2.3.md](docs/Release-Notes-0.2.3.md)。
 > 配置字段、HTML 评审契约、DSH Client bundle 和迁移脚本仍可能调整；
 > 不建议直接用于不可回滚的生产操作。真实宿主的迁移尚未由本插件验证，
 > 详见[适配情况](#适配情况)与 [docs/Migration.html](docs/Migration.html)。
@@ -25,6 +25,7 @@ Programmer Workflow 把这些状态放到对话之外：
 
 - **记忆有完整生命周期**：启动只读 active，新任务按需 `memory recall`；明确记住、持久决策、重复证据和交接前形成候选，推断只进 `proposed`。合并归档必须审核，不按时间自动删除。
 - **三种执行路径 + 动态专家**：`direct` 保持当前 Agent，`single_delegate` 只派一个有界子 Agent，`run` 用于至少两个可分离工单。Lead 固定跟随当前会话模型；routine/complex 路由留空时继承当前会话，显式模型请求未配置时透明回退，不冒充请求模型。完整 run 保留同文件锁和一次最终语义评审。
+- **工程质量约束始终生效**：所有代码任务都检查骨架、公开契约、依赖方向、状态不变量、资源所有权和验证；显式设计任务或 `design_signals` 命中公开契约、跨模块、状态机、并发、资源生命周期、扩展点时，分诊强制附带 `maintainability.md`，不因精简上下文省略。
 - **工程摘要快速接手**：架构、功能、硬件、协议、SDK/API 专题带证据哈希；启动只读短索引，验证后只更新受影响专题。
 - **可选智能话术提示**：结构完整的多需求长文直接执行；只有目标或高风险边界不清才暂停，非阻塞建议继续任务。支持手动检查任意长度，不自动改写、不保存原文。
 - **工作区产物可整理**：Source/Runtime/Install 分离，新计划、日志和原型默认进入 `.programmer-workflow/`；`workspace audit/tidy` 默认 dry-run，哈希回滚，默认每 7 天仅在发现候选时提醒。
@@ -69,7 +70,7 @@ Programmer Workflow 把这些状态放到对话之外：
 | 宿主 | 安装入口 | 插件数据根（默认） | 设置页面 | 运行数据迁移 | 验证程度 |
 |---|---|---|---|---|---|
 | **DeepSeek Harness** | `dsh plugin --profile web add github:xukirito/programmer-workflow`（或根目录 `add .`） | `<DSH_HOME>/programmer-workflow`（默认 `~/.dsh/...`） | 有（设置 → 程序员工作流） | 内置 migrate + rollback（第二阶段） | 根包安装已应用；临时目录 + 契约测试；真实迁移未验证 |
-| **Kimi Code** | `/plugins install` 或 `install.ps1 -Targets kimi` | `<KIMI_HOME>/programmer-workflow`（默认 `~/.kimi-code/...`） | 有（插件详情主页 / `/programmer-workflow:settings` 本地页） | 需要自行配置同时含 migrate + rollback 的工具目录 | 本地服务 + Chromium 端到端；真实 Kimi 会话未验证 |
+| **Kimi Code** | `/plugins install` 或 `install.ps1 -Targets kimi` | `<KIMI_HOME>/programmer-workflow`（默认 `~/.kimi-code/...`） | 有（`/programmer-workflow:settings` 或启动器打开本地页） | 需要自行配置同时含 migrate + rollback 的工具目录 | 本地服务 + Chromium 端到端；真实 Kimi 会话未验证 |
 | **CodeBuddy** | 项目级 `.codebuddy/skills` + `CODEBUDDY.md` | `<CODEBUDDY_HOME>/programmer-workflow`（默认 `~/.codebuddy/...`） | 本地页可切换（`--host codebuddy`） | **未适配** | 安装器与清单测试；端到端未验证 |
 | **Claude Code** | `install.ps1 -Targets claude` / `.claude-plugin` | `~/.claude/programmer-workflow` | 无 | **未适配** | 清单与安装测试；插件市场方式未验证 |
 | **Cursor** | `install.ps1 -Targets cursor` | `~/.cursor/programmer-workflow` | 无 | **未适配** | 安装路径与 Skill 发现测试 |
@@ -192,7 +193,7 @@ VBS 会依次尝试 `py -3`、`python`、`python3`，等待服务就绪后直接
 （或 `sh Open-Settings.sh`）；两个脚本会复用已有服务，否则以前台方式启动服务并打开默认浏览器。
 它们只启动现有 Python 设置页，仍需本机安装 Python 3.8+。
 
-Kimi 当前自定义插件详情页可能不渲染主页链接，因此不要依赖该入口。
+Kimi 插件详情主页只指向项目仓库，不再直接打开固定端口的设置页。请使用启动器或设置命令，避免旧服务绕过 schema 校验。
 
 也可以只用安装器：
 
@@ -353,8 +354,9 @@ Kimi / CodeBuddy：使用 `/programmer-workflow:settings`；若命令没有启�
 只接受 `X-Programmer-Workflow-Token` 请求头。服务只监听 `127.0.0.1`，不要改成 `0.0.0.0`。
 
 **Kimi 新安装后开关保存又关闭 / config.json 没变化**
-设置服务会校验插件、API 协议、宿主和配置根指纹；固定 `8765` 上是旧版或其他配置根时不再误复用，
+设置服务会校验插件、API 协议、宿主、配置根指纹和**完整配置字段 schema 指纹**；固定 `8765` 上是旧版、旧字段集合或其他配置根时不再误复用，
 启动器会在随机端口打开正确实例。保存成功后页面显示实际 `configPath` 并做读回校验。
+如果当前托管副本本身过旧，先用 `/plugins install` 重新安装当前源码目录并新建会话；只重启应用不会同步源码。
 请核对页面路径与你要检查的文件一致；不要删除现有配置或让多个 Kimi 进程共用错误服务。
 
 **`doctor` 说找不到 Python**
@@ -421,7 +423,7 @@ Windows 上如果 `pwsh` 不可用，用系统自带的 `powershell`；安装器
 
 ## 版本与发布
 
-- 当前：`v0.2.2` 测试版，**未创建 GitHub Release / Tag**。
+- 当前：`v0.2.3` 测试版，**未创建 GitHub Release / Tag**。
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)。
 - 维护者发布步骤：[docs/GitHub-Publish.md](docs/GitHub-Publish.md)。
 - 发布前至少需要：全部测试通过、迁移在真实数据上验证、README 适配矩阵更新、确认没有个人路径/凭据。

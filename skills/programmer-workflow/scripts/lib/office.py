@@ -122,13 +122,15 @@ def office_doctor(workspace: Path) -> dict[str, Any]:
         missing_commands.append("soffice/libreoffice")
     return {
         "core_runtime_unchanged": True,
+        "pythonVersionSupported": sys.version_info >= (3, 10),
+        "pythonVersionRequirement": "Office scripts require Python 3.10+; core remains Python 3.8+",
         "runtime": str(runtime),
         "python_site_packages": [str(path) for path in sites],
         "python_packages": python,
         "node_packages": node,
         "commands": commands,
         "missing": {"python": missing_python, "node": missing_node, "commands": missing_commands},
-        "local_backend_ready": not missing_python and not missing_node and not missing_commands,
+        "local_backend_ready": sys.version_info >= (3, 10) and not missing_python and not missing_node and not missing_commands,
         "visual_or_formula_verification": "unavailable" if not commands.get("soffice") and not commands.get("libreoffice") else "available",
         "note": "Optional Office dependencies never affect core memory/orchestration commands.",
     }
@@ -138,6 +140,7 @@ def prepare_office(workspace: Path) -> dict[str, Any]:
     runtime = _root(workspace) / "runtime"
     python_dir = runtime / "python"
     python_exe = python_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python_command = sys.executable if sys.version_info >= (3, 10) else "python3.10"
     pip = (
         f'"{python_exe}" -m pip install '
         "openpyxl==3.1.5 pandas==2.2.3 markitdown==0.1.1 python-pptx==1.0.2 "
@@ -149,8 +152,10 @@ def prepare_office(workspace: Path) -> dict[str, Any]:
     )
     return {
         "dry_run": True,
+        "python_version_supported": sys.version_info >= (3, 10),
+        "python_version_requirement": "Use Python 3.10+ for the Office runtime; core commands remain Python 3.8+.",
         "network_or_install_executed": False,
-        "commands": [f'"{sys.executable}" -m venv "{python_dir}"', pip, npm],
+        "commands": [f'"{python_command}" -m venv "{python_dir}"', pip, npm],
         "system_tools_manual": ["pandoc", "LibreOffice (soffice)", "Poppler (pdftoppm)", "Info-ZIP (zip)"],
         "environment": {
             "PYTHONPATH": str(python_dir / "Lib" / "site-packages"),
@@ -213,10 +218,17 @@ def _begin_office_unlocked(workspace: Path, spec: Any) -> dict[str, Any]:
         raise ValueError("Office output already exists; choose a new path or continue the documented A file")
     work = _root(workspace) / document_id / f"work-{new_id('op')}{base.suffix.lower()}"
     ensure_dir(work.parent)
+    baseline_backup = _root(workspace) / document_id / "backups" / f"{new_id('baseline')}{base.suffix.lower()}"
+    ensure_dir(baseline_backup.parent)
+    base_hash = _hash(base)
+    shutil.copy2(base, baseline_backup)
     shutil.copy2(base, work)
+    if _hash(baseline_backup) != base_hash or _hash(work) != base_hash:
+        raise ValueError("Office source changed while creating the baseline; no output was modified")
     operation = {
         "base_path": _rel(workspace, base),
-        "base_hash": _hash(base),
+        "base_hash": base_hash,
+        "baseline_backup": _rel(workspace, baseline_backup),
         "output": _rel(workspace, output),
         "work": _rel(workspace, work),
         "new_version": new_version,

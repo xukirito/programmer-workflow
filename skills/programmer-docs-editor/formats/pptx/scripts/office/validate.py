@@ -84,8 +84,11 @@ def main():
     parser.add_argument(
         "--auto-repair",
         action="store_true",
-        help="Automatically repair common issues (hex IDs, whitespace preservation). "
-        "Modifies the input in place: repairs to a packed file are written back to it.",
+        help="Automatically repair common issues (hex IDs, whitespace preservation). Packed input requires --output and is never overwritten.",
+    )
+    parser.add_argument(
+        "-o", "--output",
+        help="Repaired output path (required with --auto-repair for packed input; must keep the input extension)",
     )
     parser.add_argument(
         "--author",
@@ -105,6 +108,13 @@ def main():
     path = Path(args.path)
     if not path.exists():
         _fail(f"{path} does not exist")
+    if args.output and not args.auto_repair:
+        _fail("--output requires --auto-repair")
+    if args.auto_repair and path.is_file() and not args.output:
+        _fail("--auto-repair on packed input requires --output; refusing to overwrite the input")
+    if args.output and Path(args.output).suffix.lower() != path.suffix.lower():
+        _fail("--output must keep the input Office extension")
+    repair_target = Path(args.output) if args.output else path
 
     original_file = None
     if args.original:
@@ -175,7 +185,7 @@ def main():
             print(f"Auto-repaired {total_repairs} issue(s)")
         if packed_file is not None and (total_repairs or folders):
             try:
-                rezip(unpacked_dir, packed_file)
+                rezip(unpacked_dir, repair_target)
             except OSError as e:
                 unsaved_repairs = total_repairs
                 left = []
@@ -189,7 +199,7 @@ def main():
             else:
                 if folders:
                     print(f"Removed {_count(folders)} from the ZIP")
-                print(f"Wrote repaired file to {packed_file}")
+                print(f"Wrote repaired file to {repair_target}")
     elif folders:
         print(
             f"Note: {_count(folders)} in the ZIP. Such files have failed to open or co-edit "

@@ -22,11 +22,11 @@ python "<companion.py>" office doctor --host <host> --workspace "<workspace>"
 python "<companion.py>" office prepare --host <host> --workspace "<workspace>"
 ```
 
-`prepare` 永远只输出 dry-run 计划，不联网、不安装。缺少 Python/Node 包、Pandoc、LibreOffice 或 Poppler 时报告具体缺口；只有用户明确批准后才能按清单准备。核心插件仍不需要第三方包。
+`prepare` 永远只输出 dry-run 计划，不联网、不安装。缺少 Python/Node 包、Pandoc、LibreOffice 或 Poppler 时报告具体缺口；只有用户明确批准后才能按清单准备。核心插件仍不需要第三方包。核心命令支持 Python 3.8+；移植的 Office 脚本因使用 `match` 和新式类型标注，要求 Python 3.10+，doctor 会单独检查，不能混为一谈。
 
 ## A 文件迭代合同
 
-首次从原文件生成输出 A；后续未明确要求另存/新版本时继续更新同一个 A，不生成 A′/A″。Agent 始终修改隐藏工作副本，不直接编辑 A。
+首次从原文件生成输出 A；后续未明确要求另存/新版本时继续更新同一个 A，不生成 A′/A″。Agent 始终修改隐藏工作副本，不直接编辑 A。begin 会保存带哈希校验的基线副本；打包文档的 merge/comment/add-slide 和自动修复必须显式给 `--output`，不得再使用上游的“默认原地覆盖输入”行为。
 
 1. 编排工单先按锁协议 acquire 并重读最新文件。
 2. 开始：

@@ -447,6 +447,7 @@ class ServerTests(SettingsTestBase):
         self.assertEqual(payload["apiVersion"], settings.API_VERSION)
         self.assertEqual(payload["host"], "kimi")
         self.assertEqual(payload["configRootHash"], settings.config_root_fingerprint("kimi"))
+        self.assertEqual(payload["configSchema"], configlib.config_schema_fingerprint())
         serialized = json.dumps(payload)
         self.assertNotIn(self.token, serialized)
         self.assertNotIn(str(configlib.config_path("kimi")), serialized)
@@ -459,6 +460,10 @@ class ServerTests(SettingsTestBase):
             "projectContextEnabled": True,
             "projectContextAutoUpdate": True,
             "promptCoachEnabled": True,
+            "memoryNudgeEnabled": False,
+            "workspaceMaintenanceEnabled": False,
+            "workspaceMaintenanceReminderDays": 14,
+            "feedbackEnabled": True,
         }
         status, payload, _ = self.request("POST", "/api/config?host=kimi", body=body)
         self.assertEqual(status, 200, payload)
@@ -466,6 +471,10 @@ class ServerTests(SettingsTestBase):
         document = json.loads(configlib.config_path("kimi").read_text(encoding="utf-8"))
         for key in ("projectContextEnabled", "projectContextAutoUpdate", "promptCoachEnabled"):
             self.assertTrue(document[key])
+        self.assertFalse(document["memoryNudgeEnabled"])
+        self.assertFalse(document["workspaceMaintenanceEnabled"])
+        self.assertEqual(document["workspaceMaintenanceReminderDays"], 14)
+        self.assertTrue(document["feedbackEnabled"])
         status, reloaded, _ = self.request("GET", "/api/config?host=kimi")
         self.assertEqual(status, 200)
         self.assertTrue(reloaded["config"]["promptCoachEnabled"])

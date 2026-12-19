@@ -76,6 +76,24 @@ class KimiSettingsHookTests(unittest.TestCase):
              mock.patch.object(hook, "_root_hash", return_value="root"):
             self.assertIsNone(hook._health(hook.PORT))
 
+    def test_health_rejects_stale_config_schema(self) -> None:
+        class FakeResponse:
+            status = 200
+            def read(self):
+                return json.dumps({
+                    "ok": True, "application": "programmer-workflow", "apiVersion": 2,
+                    "host": "kimi", "configRootHash": "root", "configSchema": "old-schema",
+                }).encode("utf-8")
+        class FakeConnection:
+            def __init__(self, *args, **kwargs): pass
+            def request(self, *args): pass
+            def getresponse(self): return FakeResponse()
+            def close(self): pass
+        with mock.patch.object(hook.http.client, "HTTPConnection", FakeConnection), \
+             mock.patch.object(hook, "_root_hash", return_value="root"), \
+             mock.patch.object(hook, "_schema_fingerprint", return_value="new-schema"):
+            self.assertIsNone(hook._health(hook.PORT))
+
     def test_payload_parser_ignores_invalid_input(self) -> None:
         with mock.patch.object(hook.sys, "stdin", io.StringIO("not-json")):
             self.assertEqual(hook._read_payload(), {})

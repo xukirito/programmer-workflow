@@ -121,6 +121,9 @@ class ManifestTests(unittest.TestCase):
         office = (ROOT / "skills" / "programmer-docs-editor" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Office 文档编辑专家", office)
         self.assertIn("Architecture/Features", office)
+        self.assertIn("工程质量底线（所有代码任务始终加载）", code)
+        self.assertIn("design_signals", code)
+        self.assertIn("## 触发范围", maintainability)
         for name in ("leader.md", "executor.md", "complex-executor.md"):
             self.assertTrue((ROOT / "agents" / name).is_file())
         for name in ("code-worker.md", "docs-worker.md", "reviewer.md"):
@@ -409,7 +412,7 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(manifest.get("hooks"), "Kimi SessionStart hook starts the quick settings server")
         self.assertEqual(manifest["hooks"][0]["event"], "SessionStart")
         self.assertIn("kimi_settings_hook.py", manifest["hooks"][0]["command"])
-        self.assertIn("127.0.0.1:8765/quick", manifest.get("homepage", ""))
+        self.assertEqual(manifest.get("homepage"), "https://github.com/xukirito/programmer-workflow")
         self.assertEqual(manifest["interface"]["defaultLocale"], "zh-CN")
         self.assertTrue((ROOT / str(manifest["interface"]["locales"]).strip("./") / "zh-CN.json").is_file())
 

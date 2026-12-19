@@ -18,8 +18,7 @@ Usage:
     python add_slide.py unpacked/ slide2.xml                 # duplicate slide2
     python add_slide.py unpacked/ slideLayout3.xml           # new slide from a layout
     python add_slide.py unpacked/ slide2.xml --after slide2.xml
-    python add_slide.py deck.pptx slide2.xml                 # rewrite deck.pptx in place
-    python add_slide.py deck.pptx slide2.xml -o out.pptx
+    python add_slide.py deck.pptx slide2.xml -o out.pptx  # required output; no implicit in-place rewrite
 
 A duplicated slide still holds the source's content: edit ppt/slides/slideN.xml
 (printed on success) to change it. To list layouts: ls <dir>/ppt/slideLayouts/
@@ -411,7 +410,9 @@ def add_slide(unpacked_dir: Path, source: str, after: str | None = None) -> str:
 def add_slide_to_package(
     package: Path, source: str, after: str | None = None, output: Path | None = None
 ) -> str:
-    out = output or package
+    if output is None:
+        raise ValueError("packed PPTX output is required; refusing to overwrite the input")
+    out = output
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         with zipfile.ZipFile(package) as zf:
@@ -441,7 +442,7 @@ def main() -> None:
     parser.add_argument(
         "-o",
         "--output",
-        help="output file (only with a .pptx/.potx target; default: rewrite the input in place)",
+        help="output file (required for packed .pptx/.potx input; input is never overwritten by default)",
     )
     args = parser.parse_args()
 
@@ -451,8 +452,10 @@ def main() -> None:
             parser.error("--output is only valid for .pptx/.potx input; a directory is modified in place")
         add_slide(target, args.source, args.after)
     elif target.is_file() and target.suffix.lower() in (".pptx", ".potx"):
+        if not args.output:
+            parser.error("packed PPTX input requires --output; refusing to overwrite the input")
         try:
-            add_slide_to_package(target, args.source, args.after, Path(args.output) if args.output else None)
+            add_slide_to_package(target, args.source, args.after, Path(args.output))
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             _die(str(e))
     else:

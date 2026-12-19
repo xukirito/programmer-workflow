@@ -10,9 +10,11 @@
 | `single_delegate` | 单条复杂分析、上下文隔离，或用户显式指定可用模型 | 一个 bounded 子 Agent 与局部检查，不创建多工单 run |
 | `run` | 至少两个可分离工单，并行/隔离收益大于协调成本 | 集成检查后一个 complex 实例加载 reviewer 做一次语义评审 |
 
-不设置“小修复/大修改”分类门，也不按行数或文件数决定是否遵守质量规则。最小修改、公开契约、回归验证和锁协议始终生效。额外可维护性参考只在用户显式提出重构/设计时加载。
+不设置“小修复/大修改”分类门，也不按行数或文件数决定是否遵守质量规则。最小修改、公开契约、回归验证和锁协议始终生效。设计参考由显式重构/架构需求或 `design_signals` 触发，不能因 token 预算省略。
 
 分诊记录目标、路径、理由、风险、耦合/写集、难度、不确定性和用户覆盖项。需求不清先澄清；机械失败或证据不足可升级。模型负责提供任务事实，CLI 负责验证合同和记录，不调用额外分类模型。
+
+设计信号使用封闭集合：`public-contract`、`cross-module`、`data-schema`、`shared-state`、`state-machine`、`concurrency`、`resource-lifecycle`、`new-extension-point`、`architecture-change`。任一信号出现时，triage 返回 `required_references=[programmer-code-editor/references/maintainability.md]`；Leader 必须把它放入对应工单的 `required_references`，执行 Agent 写入前读取。无信号的局部任务不加载完整参考，但工程质量底线仍生效。
 
 ```bash
 python "<skill>/scripts/companion.py" orchestration triage --host <dsh|kimi> --workspace . \
@@ -26,6 +28,7 @@ python "<skill>/scripts/companion.py" orchestration triage --host <dsh|kimi> --w
   "separable": false,
   "tickets": [],
   "risk_flags": ["public-contract"],
+  "design_signals": ["public-contract"],
   "requested_model": "可选，宿主 secondary_model alias",
   "current_model": "可选，宿主实际报告值；未知时省略",
   "available_models": [],
@@ -95,6 +98,7 @@ python "<skill>/scripts/companion.py" orchestration triage --host <dsh|kimi> --w
       "read_files": ["src/api.py", "tests/test_api.py"],
       "write_files": ["src/api.py"],
       "must_keep": ["响应 schema"],
+      "required_references": ["programmer-code-editor/references/maintainability.md"],
       "checks": ["python tests/test_api.py"],
       "done_when": ["新用例通过且旧响应不变"]
     }

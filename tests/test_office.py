@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import unittest
@@ -89,6 +90,8 @@ class OfficeTests(unittest.TestCase):
                 done = self.finish(first)
                 output = self.ws / done["current_output"]
                 self.assertEqual(done["revision"], 1)
+                self.assertTrue((self.ws / first["operation"]["baseline_backup"]).is_file())
+                self.assertIn("original", text_of(source, kind))
                 self.assertIn("original", text_of(source, kind))
                 self.assertIn("first", text_of(output, kind))
                 second = office.begin_office(self.ws, {"document": done["document_id"]})
@@ -269,6 +272,100 @@ class OfficeTests(unittest.TestCase):
         self.assertTrue(payload["output_exists"])
         self.assertEqual(payload["revision"], 1)
         self.assertIn("cli", text_of(self.ws / payload["current_output"]))
+
+    def test_packed_script_guards_are_present_in_source(self) -> None:
+        formats = ROOT / "skills" / "programmer-docs-editor" / "formats"
+        for script in (
+            formats / "docx" / "scripts" / "merge_runs.py",
+            formats / "docx" / "scripts" / "comment.py",
+            formats / "pptx" / "scripts" / "add_slide.py",
+        ):
+            text = script.read_text(encoding="utf-8")
+            self.assertIn("refusing to overwrite", text)
+            self.assertIn("if not args.output", text)
+            if script.name == "add_slide.py":
+                self.assertIn("if output is None", text)
+        for kind in PARTS:
+            validator = (formats / kind / "scripts" / "office" / "validate.py").read_text(encoding="utf-8")
+            self.assertIn("--auto-repair on packed input requires --output", validator)
+            self.assertIn("rezip(unpacked_dir, repair_target)", validator)
+
+    @unittest.skipIf(sys.version_info < (3, 10), "Anthropic Office scripts require Python 3.10+")
+    def test_packed_scripts_refuse_implicit_in_place_overwrite(self) -> None:
+        formats = ROOT / "skills" / "programmer-docs-editor" / "formats"
+        fake_minidom = mock.MagicMock()
+        fake_common = mock.MagicMock()
+        fake_common.DefusedXmlException = Exception
+        fake_modules = {
+            "defusedxml": mock.MagicMock(),
+            "defusedxml.minidom": fake_minidom,
+            "defusedxml.common": fake_common,
+        }
+        cases = []
+        for name in ("source.docx", "source.pptx"):
+            kind = name.split(".")[1]
+            source = self.ws / name
+            make_package(source, kind)
+            cases.append((formats / kind / "scripts" / ("add_slide.py" if kind == "pptx" else "merge_runs.py"), source, ["slide1.xml"] if kind == "pptx" else []))
+        cases.append((formats / "docx" / "scripts" / "comment.py", self.ws / "source.docx", ["comment"]))
+        for script, source, extra in cases:
+            before = source.read_bytes()
+            script_dir = str(script.parent)
+            sys.path.insert(0, script_dir)
+            try:
+                with mock.patch.dict(sys.modules, fake_modules), mock.patch.object(sys, "argv", [str(script), str(source), *extra]):
+                    namespace = runpy.run_path(str(script))
+                    with self.assertRaises(SystemExit) as caught:
+                        namespace["main"]()
+                self.assertNotEqual(caught.exception.code, 0)
+                self.assertEqual(source.read_bytes(), before)
+                if source.suffix == ".pptx":
+                    with self.assertRaisesRegex(ValueError, "output is required"):
+                        namespace["add_slide_to_package"](source, "slide1.xml")
+            finally:
+                sys.path.remove(script_dir)
+        class DummyValidator:
+            def __init__(self, *args, **kwargs): pass
+            def repair(self): return 0
+            def validate(self): return True
+        fake_validators = mock.MagicMock()
+        fake_validators.DOCXSchemaValidator = DummyValidator
+        fake_validators.PPTXSchemaValidator = DummyValidator
+        fake_validators.RedliningValidator = DummyValidator
+        fake_modules["defusedxml.ElementTree"] = mock.MagicMock()
+        fake_modules["validators"] = fake_validators
+        for kind in PARTS:
+            source = self.ws / f"validator-{kind}.{kind}"
+            make_package(source, kind)
+            validator = formats / kind / "scripts" / "office" / "validate.py"
+            script_dir = str(validator.parent)
+            sys.path.insert(0, script_dir)
+            try:
+                with mock.patch.dict(sys.modules, fake_modules):
+                    wrong_suffix = self.ws / ("wrong.pptx" if kind == "docx" else "wrong.docx")
+                    for argv in (
+                        [str(validator), str(source), "--auto-repair"],
+                        [str(validator), str(source), "--auto-repair", "--output", str(wrong_suffix)],
+                    ):
+                        before = source.read_bytes()
+                        with mock.patch.object(sys, "argv", argv):
+                            namespace = runpy.run_path(str(validator))
+                            with self.assertRaises(SystemExit) as caught:
+                                namespace["main"]()
+                        self.assertNotEqual(caught.exception.code, 0)
+                        self.assertEqual(source.read_bytes(), before)
+                    before = source.read_bytes()
+                    with mock.patch.object(sys, "argv", [str(validator), str(source)]):
+                        namespace = runpy.run_path(str(validator))
+                        with self.assertRaises(SystemExit) as caught:
+                            namespace["main"]()
+                    self.assertEqual(caught.exception.code, 0)
+                    self.assertEqual(source.read_bytes(), before)
+            finally:
+                sys.path.remove(script_dir)
+            text = validator.read_text(encoding="utf-8")
+            self.assertIn("--auto-repair on packed input requires --output", text)
+            self.assertIn("rezip(unpacked_dir, repair_target)", text)
 
     def test_doctor_prepare_and_third_party_notices(self) -> None:
         doctor = office.office_doctor(self.ws)

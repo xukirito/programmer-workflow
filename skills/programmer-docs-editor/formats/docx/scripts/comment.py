@@ -322,7 +322,7 @@ def main() -> None:
     p.add_argument("--initials", default="C", help="Author initials")
     p.add_argument("--parent", type=int, help="Parent comment ID (makes this a reply)")
     p.add_argument("-o", "--output",
-                   help="Output .docx path (only used when input is a .docx; default: overwrite input)")
+                   help="Output .docx path (required for packed .docx/.dotx input; input is never overwritten by default)")
     args = p.parse_args()
 
     src = Path(args.input)
@@ -338,7 +338,9 @@ def main() -> None:
             )
             print(msg)
         elif src.is_file() and src.suffix.lower() in (".docx", ".dotx"):
-            out = Path(args.output) if args.output else src
+            if not args.output:
+                p.error("packed DOCX input requires --output; refusing to overwrite the input")
+            out = Path(args.output)
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 with zipfile.ZipFile(src) as zf:

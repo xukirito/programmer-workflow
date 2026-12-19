@@ -417,6 +417,22 @@ class OrchestrationTests(unittest.TestCase):
         with self.assertRaisesRegex(o.OrchestrationError, "agentOrchestrationMode is off"):
             self.create()
 
+    def test_design_signals_require_reference_without_size_classifier(self) -> None:
+        direct = o.triage_task(self.ws, {"goal": "localized validation fix"})
+        self.assertEqual(direct["required_references"], [])
+        designed = o.triage_task(self.ws, {
+            "goal": "change public state transitions", "design_signals": ["public-contract", "state-machine"],
+        })
+        self.assertEqual(designed["required_references"], [o.DESIGN_REFERENCE])
+        with self.assertRaisesRegex(o.OrchestrationError, "unknown design signals"):
+            o.triage_task(self.ws, {"goal": "bad signal", "design_signals": ["large-file"]})
+        run = self.create([{
+            "ticket_id": "contract", "role": "code", "goal": "preserve public contract",
+            "write_files": ["shared.txt"], "design_signals": ["public-contract"],
+        }])
+        ticket = o._load_run(self.ws, run["run_id"])["tickets"][0]
+        self.assertEqual(ticket["required_references"], [o.DESIGN_REFERENCE])
+
     def test_default_worker_route_and_complex_escalation(self) -> None:
         global_dir = Path(os.environ["PROGRAMMER_WORKFLOW_GLOBAL"])
         global_dir.mkdir(parents=True, exist_ok=True)

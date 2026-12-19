@@ -1,12 +1,12 @@
 {
   "name": "programmer-workflow",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Per-host approval-gated memory, plan/full-authority workflow, environment preflight, model-based screenshot recognition, stall escalation, instrumented debugging, offline architecture/feature docs, design prototypes, and separate plugin/runtime migration.",
   "author": {
     "name": "Programmer Workflow Contributors"
   },
   "license": "Apache-2.0",
-  "homepage": "http://127.0.0.1:8765/quick?host=kimi",
+  "homepage": "https://github.com/xukirito/programmer-workflow",
   "keywords": ["memory", "debugging", "environment", "screenshot", "model-vision", "architecture", "prototype", "workflow", "agent-skills"],
   "skills": "./skills/",
   "agents": "./agents/",
@@ -32,7 +32,7 @@
     "shortDescription": "记忆、环境预检、截图与大模型识别、调试、工程文档与设计原型",
     "longDescription": "把长对话里容易丢失的工作流沉淀成可执行协议：按宿主独立的用户/工作区记忆与审批门、workflowMode 的 Plan/Full authority 审核、Windows/Linux 环境预检与命令缓存、截图复制与大模型视觉识别、三轮卡壳后的行业做法升级、带日志的调试闭环、Architecture.html/Features.html 离线文档，以及 Prototype.html 设计评审。全部本地运行，无云端依赖；插件数据与编辑器运行数据分两阶段迁移。",
     "developerName": "Programmer Workflow Contributors",
-    "websiteURL": "http://127.0.0.1:8765/quick?host=kimi",
+    "websiteURL": "https://github.com/xukirito/programmer-workflow",
     "defaultLocale": "zh-CN",
     "locales": "./locales/"
   }

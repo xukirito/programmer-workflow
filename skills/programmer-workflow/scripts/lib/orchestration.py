@@ -29,6 +29,18 @@ TICKET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 RESULT_STATUSES = {"completed", "failed", "unresolved"}
 TERMINAL = RESULT_STATUSES.union({"blocked", "abandoned"})
 VERDICTS = {"pass", "needs_changes", "blocked"}
+DESIGN_SIGNALS = {
+    "public-contract",
+    "cross-module",
+    "data-schema",
+    "shared-state",
+    "state-machine",
+    "concurrency",
+    "resource-lifecycle",
+    "new-extension-point",
+    "architecture-change",
+}
+DESIGN_REFERENCE = "programmer-code-editor/references/maintainability.md"
 
 
 class OrchestrationError(ValueError):
@@ -90,6 +102,14 @@ def _strings(values: Any, limit: int = 40) -> list[str]:
     if not isinstance(values, list):
         raise OrchestrationError("expected an array of strings")
     return [str(value).strip()[:2000] for value in values if str(value).strip()][:limit]
+
+
+def _design_signals(values: Any) -> list[str]:
+    signals = _strings(values, 20)
+    unknown = set(signals) - DESIGN_SIGNALS
+    if unknown:
+        raise OrchestrationError(f"unknown design signals: {', '.join(sorted(unknown))}")
+    return signals
 
 
 def resolve_model_route(workspace: Path, spec: Any) -> dict[str, Any]:
@@ -234,6 +254,7 @@ def triage_task(workspace: Path, spec: Any) -> dict[str, Any]:
             "single_delegate": ["one bounded delegate is sufficient; no multi-ticket run is required"],
             "run": ["at least two separable tickets justify coordinated execution and one final review"],
         }[path]
+    design_signals = _design_signals(spec.get("design_signals"))
     return {
         "schema": 1,
         "goal": goal[:4000],
@@ -245,6 +266,8 @@ def triage_task(workspace: Path, spec: Any) -> dict[str, Any]:
         "reasons": reasons,
         "uncertainties": _strings(spec.get("uncertainties"), 20),
         "needs_clarification": bool(spec.get("needs_clarification", False)),
+        "design_signals": design_signals,
+        "required_references": [DESIGN_REFERENCE] if design_signals else [],
         **route,
     }
 
@@ -331,6 +354,10 @@ def _normalize_ticket(workspace: Path, raw: Any, index: int) -> dict[str, Any]:
         raise OrchestrationError(f"ticket {ticket_id}: host must be dsh or kimi")
     if bool(provider) != bool(model) and host == "dsh":
         raise OrchestrationError(f"ticket {ticket_id}: DSH provider/model must be paired")
+    design_signals = _design_signals(raw.get("design_signals"))
+    required_references = _strings(raw.get("required_references"), 20)
+    if design_signals and DESIGN_REFERENCE not in required_references:
+        required_references.append(DESIGN_REFERENCE)
     return {
         "ticket_id": ticket_id,
         "specialization": specialization,
@@ -345,6 +372,8 @@ def _normalize_ticket(workspace: Path, raw: Any, index: int) -> dict[str, Any]:
         "write_files": write_files,
         "write_dependencies": _strings(raw.get("write_dependencies"), 20),
         "context_refs": _strings(raw.get("context_refs"), 20),
+        "design_signals": design_signals,
+        "required_references": required_references,
         "skill": skill[:200],
         "model_route": {
             "provider": provider[:200],

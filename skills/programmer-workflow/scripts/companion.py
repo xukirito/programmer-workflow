@@ -85,7 +85,7 @@ from lib.memory import (  # noqa: E402
 from lib.render import pages as pagelib  # noqa: E402
 from lib.render import spec as speclib  # noqa: E402
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 
 # --------------------------------------------------------------------------

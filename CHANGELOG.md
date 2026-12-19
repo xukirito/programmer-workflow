@@ -1,7 +1,19 @@
 # Changelog
 
-All notable changes to Programmer Workflow. The project is in **v0.2.2 preview** and has **no GitHub
+All notable changes to Programmer Workflow. The project is in **v0.2.3 preview** and has **no GitHub
 Release or tag yet**; entries below describe the source tree, not a published binary.
+
+## [0.2.3] - 2026-12-19 (preview, source only, unpublished)
+
+### Fixed
+
+- Added a full config-schema fingerprint to Kimi settings health checks, plus real HTTP persistence coverage for
+  the newly added memory/workspace/feedback fields. Stale settings instances no longer reuse the old field set.
+- Office revisions now create a verified baseline backup at begin; packed merge/comment/add-slide and validator
+  auto-repair require explicit output instead of implicit in-place overwrite. Optional Office scripts disclose
+  their Python 3.10+ requirement while core remains 3.8+.
+- Core engineering invariants always apply, and explicit `design_signals` add the maintainability reference to
+  triage and ticket contracts without a line-count classifier or token-based removal.
 
 ## [0.2.2] - 2026-12-13 (preview, source only, unpublished)
 

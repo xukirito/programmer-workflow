@@ -12,10 +12,11 @@ This repository builds a portable Agent Skill / plugin. The installable payloads
 ## Development rules
 
 - **Quality before token reduction**: simple tasks stay direct; complex tasks use minimal sufficient context and bounded orchestration. Never accept a token-saving change that lowers requirement compliance, test reliability, or review quality.
+- **Skill loading has explicit quality boundaries**: core engineering invariants always apply; `maintainability.md` loads for explicit architecture/refactor requests or triage `design_signals` covering public contracts, cross-module/shared state, state machines, concurrency, resource lifecycle and extension points. Never drop those constraints to save tokens.
 - **Do not hand-edit generated HTML** (`docs/Architecture.html`, `docs/Features.html`, `examples/demo-output/*.html`, `Prototype.html`). Edit the spec or templates and re-render.
 - **Keep `SKILL.md` frontmatter description ≤ 500 chars** (DSH catalog limit). The test suite checks it.
 - **Skill documentation is Chinese-first.** New and ported `SKILL.md` descriptions and explanatory bodies use Chinese; code, commands, format identifiers and license texts retain their original form. The manifest tests check this convention.
-- **Core has no third-party runtime dependencies.** Python standard library only for memory/orchestration/settings; HTML/CSS/JS works offline with no CDN. The optional Office backend may use the isolated, explicitly approved Python/Node packages and system tools listed by `office doctor`; `office prepare` is always dry-run and never installs automatically.
+- **Core has no third-party runtime dependencies.** Python standard library only for memory/orchestration/settings; HTML/CSS/JS works offline with no CDN. The optional Office backend may use the isolated, explicitly approved Python/Node packages and system tools listed by `office doctor`; Office scripts require Python 3.10+ while core remains 3.8+. `office prepare` is always dry-run and never installs automatically.
 - **Keep the review contract stable**: `wc-data` JSON, `spec_hash`, localStorage key, review JSON fields.
 - **Project licensing and community boundaries.** The root project is Apache-2.0; retain LICENSE/NOTICE and third-party notices. Usage-story sharing is voluntary and community cases require explicit publication consent. AI-assisted development is disclosed in AI-DISCLAIMER.md without adding usage restrictions.
 - **Sanitize prototype HTML** in `lib/render/spec.py`; never add `eval`, inline event handlers, or remote resources.

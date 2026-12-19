@@ -4,7 +4,7 @@
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
       "summary": "Programmer Workflow 是一个可安装到多种编码 Agent 的便携式 Skill/Plugin。它把容易在长对话中丢失的工作流沉淀成可执行协议：按宿主隔离的用户/工作区记忆、workflowMode（plan/full-authority）审核、卡壳后的行业做法升级、带日志的调试闭环，以及可交互的工程文档与设计原型。\n核心不是替代 Agent，而是给 Agent 一套可检查、可回滚、可评审的外部状态：记忆有 proposed/active 审批门，Plan 模式命令需要用户批准而 Full authority 普通运行不逐条批准，文档与原型都是单文件离线 HTML，评审意见可导出为 JSON 回到对话。\n核心工作流只依赖 Python 标准库与浏览器；Office 本地后端使用隔离、显式批准的可选依赖，prepare 永远 dry-run。DSH/Kimi/CodeBuddy/Claude/Cursor/Codex 各自使用独立数据根，DSH 另有原生 Host/Client 设置页与两阶段迁移。\nKimi Code 通过 /programmer-workflow:settings 启动本地 Python 设置页，使用受控的 127.0.0.1 服务读写该宿主独立的 config.json。\n宿主隔离是硬约束：非 DSH 宿主不发现、不导入 DSH 记忆，手工 --source 指向 DSH 路径也会被拒绝；旧 shared 根 ~/.workflow-companion 仅支持一次性显式导入。Lead 始终使用宿主当前主模型，保存的 lead 路由不参与运行决策；未配置的子 Agent 路由透明回退当前会话，不读取 default_model 猜测。",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
@@ -260,6 +260,7 @@
         "responsibilities": [
           "direct 保持当前 Agent，single_delegate 只派一个有界子 Agent，run 需要至少两个可分离工单。",
           "记录 requested/effective model、route_source 和 fallback_reason；未配置路由回退当前会话，不读取 default_model 猜测。",
+          "封闭 design_signals 集合命中公开契约、跨模块、状态机、并发、资源生命周期或扩展点时，triage 和工单必须携带 maintainability.md；无信号局部任务仍遵守全部核心质量底线。",
           "相同写文件按工单顺序排队，后一工单只有在前一工单 completed 后才能取锁。",
           "多文件按规范路径一次性加锁，失败回滚；base/final SHA-256 防止旧快照覆盖。",
           "记录局部检查、结果与一次语义评审；失败传播阻塞，可 abandon/reopen，返工达到上限后停止。",
@@ -290,7 +291,7 @@
           "Leader 独占需求、执行路径与执行级别选择、分派、集成和最终交付。",
           "代码专家包含源码、Markdown、Architecture/Features、日志分诊、修复验证和回退。",
           "docs 专家处理 Word/Excel/PowerPoint，优先宿主后端，并提供移植的 Anthropic 本地后端和同一 A 文件迭代。",
-          "通用可维护性参考只在显式重构/设计需求加载；核心最小修改、契约和回归规则始终生效。",
+          "核心工程质量底线始终加载；显式设计需求或 design_signals 触发 maintainability.md，不根据行数/文件数/token 预算删除契约、状态、所有权和验证约束。",
           "评审只读；执行专家不重新解释需求、不向用户提问、不扩大范围。"
         ],
         "key_files": [
@@ -335,9 +336,10 @@
         "path": "skills/programmer-workflow/scripts/lib/office.py",
         "role": "优先宿主 Office 能力，使用移植的 Anthropic DOCX/XLSX/PPTX 后端，以隐藏工作副本和哈希门保护同一输出 A。",
         "responsibilities": [
-          "office doctor 检查可选 Python/Node 包与 Pandoc/LibreOffice/Poppler，prepare 永远 dry-run，不自动联网或安装。",
+          "office doctor 检查可选 Python/Node 包与 Pandoc/LibreOffice/Poppler/zip，prepare 永远 dry-run，不自动联网或安装；Office 脚本要求 Python 3.10+，核心仍为 3.8+。",
           "首次从原文件生成 A，后续默认读取最新 A 并在 work 修改，finish 原子更新同一路径；显式 new_version 才切换输出。",
-          "操作期间 A 哈希漂移、OOXML 损坏或 VBA 部件消失时拒绝覆盖；abort 保留 rejected work 供合并。",
+          "begin 创建并校验基线备份，finish 在备份后和替换前复核基线；打包 merge/comment/add-slide 与自动修复均要求显式 --output，禁止隐式原地覆盖。",
+          "操作期间 A 哈希漂移、OOXML 损坏或任何 VBA 部件新增/删除/修改时拒绝覆盖；abort 保留 rejected work 供合并。",
           "内容、结构、视觉和公式验证分级记录；本机缺少渲染/重算工具时明确 not_run。"
         ],
         "key_files": [
@@ -977,6 +979,7 @@
           "只监听 127.0.0.1，端口 0 时选择随机空闲端口；启动时生成随机 token。",
           "浏览器地址使用 #token=...，API 通过 X-Programmer-Workflow-Token 请求头校验。",
           "只提供 /、/settings.css、/settings.js 三个静态资源，不读取任意本地文件。",
+          "health 同时返回配置根与完整字段 schema 指纹；旧设置实例缺少新增字段时不得被当前 hook 复用。",
           "GET /api/config、GET /api/status、POST /api/config 与三个迁移准备路由；显式校验 host。",
           "不开放 CORS，POST 仅接受 application/json 并限制请求体大小；500 不泄露 traceback。",
           "Web API 只准备脚本，绝不执行迁移、回滚或外部 batch 文件；workspace 在启动时固定。"
@@ -1172,7 +1175,7 @@
         "responsibilities": [
           "双击或执行启动器打开配置页，不输入命令、不经过模型",
           "VBS 尝试 py -3/python/python3 并等待服务就绪，失败时显示诊断提示",
-          "复用 127.0.0.1:8765 /quick 服务或按需启动新服务",
+          "只复用通过宿主、配置根和完整 configSchema 指纹校验的本地服务，旧实例时启动随机端口实例",
           "保留 /programmer-workflow:settings 命令回退"
         ],
         "key_files": [
@@ -2604,7 +2607,7 @@
       "name": "程序员工作流 / Programmer Workflow",
       "tagline": "跨 Agent 的记忆、调试与评审工作流",
       "summary": "把用户的 8 条工作流需求落成可安装的 Skill/Plugin：记忆审批、卡壳升级、调试闭环、工程文档、设计原型与统一询问协议。",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "generated_at": "",
       "language": "zh-CN",
       "confidence": "high",
@@ -4157,13 +4160,13 @@
         "domain": "distribution",
         "status": "implemented",
         "priority": "P1",
-        "summary": "Windows 用户双击插件根目录的 Open-Settings.vbs 或 CMD，Linux 用户运行 Open-Settings.sh；启动器复用 /quick 服务或启动新服务，不需要命令或模型额度。",
-        "user_value": "不用理解 hook，也不依赖 Kimi 是否显示插件主页链接；失败时有可见诊断。",
+        "summary": "Windows 用户双击插件根目录的 Open-Settings.vbs 或 CMD，Linux 用户运行 Open-Settings.sh；启动器只复用通过宿主、配置根和 configSchema 指纹校验的实例，旧实例时启动随机端口服务。",
+        "user_value": "不用理解 hook，也不把固定端口或插件主页当成可靠设置入口；失败时有可见诊断。",
         "entry_points": [
           "Open-Settings.vbs",
           "Open-Settings.cmd",
           "Open-Settings.sh",
-          "http://127.0.0.1:8765/quick?host=kimi"
+          "通过 configSchema 校验的本地 /quick 服务"
         ],
         "user_flow": [
           "双击或执行启动器",

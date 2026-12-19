@@ -10,6 +10,7 @@ replaces the user's draft with defaults.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from typing import Any, Dict, Iterable
 from . import common, hosts
 
 SCHEMA_VERSION = common.SCHEMA_VERSION
-PLUGIN_VERSION = "0.2.2"
+PLUGIN_VERSION = "0.2.3"
 
 # common.DEFAULT_CONFIG is the shared base; the settings page adds the fields
 # the DSH Host plugin already writes so both surfaces keep the same document.
@@ -64,6 +65,16 @@ _BATCH_UNSAFE = re.compile(r'[%!&|<>^"\r\n\x00]')
 _DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 METADATA_KEYS = ("schema", "name", "host", "version", "generatedAt", "globalRoot")
+
+
+def config_schema_fingerprint() -> str:
+    """Identify the complete settings contract, including newly added fields."""
+    payload = json.dumps(
+        {"pluginVersion": PLUGIN_VERSION, "fields": sorted(DEFAULTS)},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class ConfigError(ValueError):

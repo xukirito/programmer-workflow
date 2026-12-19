@@ -19,8 +19,7 @@ Only word/document.xml is processed (not headers, footers, or footnotes).
 
 Usage:
     python merge_runs.py unpacked/                  # after unzip, before editing
-    python merge_runs.py document.docx              # rewrite in place
-    python merge_runs.py document.docx -o out.docx
+    python merge_runs.py document.docx -o out.docx   # required output; never rewrites input implicitly
 """
 
 
@@ -278,7 +277,7 @@ def main() -> None:
     p.add_argument("input", help="Unpacked DOCX directory OR a .docx/.dotx file")
     p.add_argument(
         "-o", "--output",
-        help="Output .docx path (only valid when input is a .docx; default: overwrite input)",
+        help="Output .docx path (required for packed .docx/.dotx input; input is never overwritten by default)",
     )
     args = p.parse_args()
 
@@ -290,7 +289,9 @@ def main() -> None:
                 p.error("--output is only valid for .docx input; directory input is modified in place")
             print(_merge_or_die(src))
         elif src.is_file() and src.suffix.lower() in (".docx", ".dotx"):
-            out = Path(args.output) if args.output else src
+            if not args.output:
+                p.error("packed DOCX input requires --output; refusing to overwrite the input")
+            out = Path(args.output)
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 with zipfile.ZipFile(src) as zf:

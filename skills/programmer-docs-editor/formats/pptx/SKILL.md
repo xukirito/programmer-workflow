@@ -84,7 +84,7 @@ python scripts/office/validate.py out.pptx --original deck.pptx
 ```
 
 - **所有结构操作（新增、删除、重排）必须先于内容编辑。** `add_slide.py` 原样复制幻灯片，编辑后再复制会连带复制修改；`clean.py` 会删除不在 `<p:sldIdLst>` 中的任何页面，包括刚写入的页面。
-- **不要手工复制幻灯片文件。** `add_slide.py` 完成全部注册并报告产物（如 `Created ppt/slides/slide17.xml from slide2.xml`）。直接处理文件时用 `add_slide.py deck.pptx slide2.xml -o out.pptx`，**必须传 `-o`，否则会原地重写输入。** 复制页仍引用源页的图表/SmartArt/嵌入对象部件，而不是克隆，修改其中一页图表会改变另一页。
+- **不要手工复制幻灯片文件。** `add_slide.py` 完成全部注册并报告产物（如 `Created ppt/slides/slide17.xml from slide2.xml`）。直接处理文件时用 `add_slide.py deck.pptx slide2.xml -o out.pptx`，**必须传 `-o`；缺少输出路径时脚本会拒绝执行，绝不隐式重写输入。** 复制页仍引用源页的图表/SmartArt/嵌入对象部件，而不是克隆，修改其中一页图表会改变另一页。
 - **使用 `python-pptx` 时注意三个限制：** 不能复制幻灯片（入口只有 `add_slide(layout)`）；`text_frame.text = "..."` 会把段落压成一个无样式 run，应改为给 `run.text` 赋值；不能读取模板常用的 SVG/EMF（`add_picture` 抛 `UnidentifiedImageError`）。
 - 旧 `.ppt` 必须先转换：`python scripts/office/soffice.py --headless --convert-to pptx file.ppt`。`.potx` 解包/打包方式相同，输出仍保留 `.potx` 扩展名。
 - 复用模板图标或图片时，复制已经包含它的幻灯片或版式。
